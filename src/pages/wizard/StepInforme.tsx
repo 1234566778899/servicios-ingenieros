@@ -119,7 +119,7 @@ export function StepInforme({ bundle, reload, readOnly, goTo, withEquipment }: S
     ['detalles', 'Detalles previos', `${svc.prev_details.length} detalles + resumen de equipos`],
     ['equipos', 'Lista de equipos', `${eqs.length} equipos`],
     ['checklist', 'Checklist de mantenimiento', `${activities} actividades · ${ncCount} No conforme`],
-    ['fotos', 'Registro fotográfico', `${model?.equipment.reduce((n, e) => n + e.photos.reduce((k, st) => k + st.rows.length, 0), 0) ?? '…'} filas · ${bundle.photos.length} fotos`],
+    ['fotos', 'Registro fotográfico', `${model?.equipment.filter((e) => e.photos.length).length ?? '…'} equipos · ${bundle.photos.length} fotos`],
     ['hallazgos', 'Hallazgos y deficiencias', `${bundle.findings.length} hallazgos${highs ? ` · ${highs} prioridad Alta` : ''}`],
     ['conclusiones', 'Conclusiones y recomendaciones', `${model?.conclusions.length ?? 0} conclusiones · ${model?.recommendations.length ?? 0} recomendaciones`],
   ];

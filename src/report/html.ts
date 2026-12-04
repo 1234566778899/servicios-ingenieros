@@ -1,5 +1,5 @@
 import { siteAddress } from '../lib/format';
-import { fitImage, isPortrait, scaledRow, type ReportImage, type ReportModel } from './model';
+import { PHOTO, photoRows, rowLayout, type PhotoRow, type ReportImage, type ReportModel } from './model';
 import { isRichEmpty, toRichHtml } from '../lib/richText';
 import logo from '../assets/logo.png?inline';
 
@@ -21,16 +21,11 @@ const CSS = `
   .cover { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; min-height: 220mm; gap: 18px; }
   .cover h1 { font-size: 30pt; color: #000; margin: 0 8mm; line-height: 1.3; font-weight: 900; }
   .kv td:first-child { width: 32%; font-weight: bold; background: #f3f3f3; }
-  .ph td { text-align: center; vertical-align: middle; width: 30%; height: 52mm; }
-  .ph td[rowspan] { width: 10%; font-weight: bold; background: #f3f3f3; }
-  .ph tr { page-break-inside: avoid; }
-  .ph img { display: block; margin: 0 auto 2px; }
-  .ph .cap { font-size: 7.5pt; color: #444; }
   .prow { display: flex; justify-content: center; align-items: center; gap: 4mm; margin-bottom: 4mm; page-break-inside: avoid; }
-  .prow figure { margin: 0; text-align: center; }
-  .prow .box { display: flex; align-items: center; justify-content: center; }
-  .prow img { max-width: 100%; max-height: 100%; display: block; }
+  .prow figure { margin: 0; text-align: center; flex: 0 0 auto; }
+  .prow img { display: block; margin: 0 auto; }
   .prow figcaption { font-size: 7.5pt; color: #444; margin-top: 2px; }
+  .stg { font-weight: bold; font-size: 9.5pt; background: #f3f3f3; border-left: 3px solid #1f4e79; padding: 3px 8px; margin: 8px 0 6px; }
   .desc { margin: 4px 0 10px; }
   .desc p:empty::before { content: '\\00a0'; }
   .desc ul, .desc ol { margin: 6px 0 6px 18px; padding: 0; }
@@ -77,23 +72,44 @@ const mm = (n: number) => `${n.toFixed(1)}mm`;
 const imgTag = (img: ReportImage, w: number, h: number, grp = '') =>
   `<img src="${img.dataUrl}" data-photo="${img.id}" data-scale="${img.scale}" data-grp="${grp}" style="width:${mm(w)};height:${mm(h)}"/>`;
 
-/** Celda de foto de un equipo: caja de ~50 × 46 mm (el ancho de la celda es el tope al agrandarla) */
-const photoCell = (img: ReportImage | null, empty = '', grp = '') => {
-  if (!img) return `<td class="cap">${empty}</td>`;
-  const { w, h } = fitImage(img, 50, 46);
-  return `<td>${imgTag(img, w, h, grp)}${img.caption ? `<div class="cap">${esc(img.caption)}</div>` : ''}</td>`;
+/** Fila de fotos (ver `photoRows`): 2 en cuadrícula o 1 a todo el ancho (media hoja), centradas. Medidas en mm. */
+const photoRow = (row: PhotoRow, grp: string) => {
+  const sizes = rowLayout(row, PHOTO.width, PHOTO.gap, PHOTO.height);
+  return `<div class="prow">${row.images.map((img, i) =>
+    `<figure style="min-width:${mm(sizes[i].cell)}">${imgTag(img, sizes[i].w, sizes[i].h, grp)}${img.caption ? `<figcaption>${esc(img.caption)}</figcaption>` : ''}</figure>`).join('')}</div>`;
 };
+const rowHeight = (row: PhotoRow) =>
+  Math.max(...rowLayout(row, PHOTO.width, PHOTO.gap, PHOTO.height).map((x) => x.h)) + (row.images.some((x) => x.caption) ? 4 : 0) + 4;
 
-/** Fila de fotos sin tabla: hasta 3, a la misma altura y centradas (si la última queda sola sale al medio).
- *  Medidas en mm: 178 de ancho útil, 4 entre fotos, 72 de alto como máximo. */
-const photoRow = (row: ReportImage[], group = '') => {
-  const boxes = scaledRow(row, 178, 4, 72);
-  return `<div class="prow">${row.map((img, i) => {
-    // La caja ya lleva la escala; la foto se encaja dentro (las muy alargadas no la llenan)
-    const { w, h } = fitImage({ ...img, scale: 1 }, boxes[i].w, boxes[i].h);
-    return `<figure style="width:${mm(boxes[i].w)}"><div class="box" style="height:${mm(boxes[i].h)}">${imgTag(img, w, h, `${group}-${isPortrait(img) ? 'v' : 'h'}`)}</div>${img.caption ? `<figcaption>${esc(img.caption)}</figcaption>` : ''}</figure>`;
-  }).join('')}</div>`;
-};
+/** Bloque del registro fotográfico: `h` = alto aproximado en mm; `keep` = va en la misma hoja que el siguiente (títulos);
+ *  `newPage` = empieza hoja nueva (cada sección o equipo, como en Word). */
+type Block = { html: string; h: number; keep?: boolean; newPage?: boolean };
+/** Alto útil de una hoja de la vista previa (297 mm − márgenes − encabezado), en mm */
+const PAGE_H = 247;
+const textHeight = (text: string) => (text ? Math.ceil(text.length / 95) * 5.5 + 4 : 0);
+const photoBlocks = (images: ReportImage[], grp: string): Block[] =>
+  photoRows(images).map((row) => ({ html: photoRow(row, grp), h: rowHeight(row) }));
+
+/** Reparte los bloques en hojas, como las va llenando Word: una fila de fotos que no entra pasa a la hoja siguiente. */
+function paginate(m: ReportModel, blocks: Block[]) {
+  const pages: string[][] = [];
+  let used = Infinity;
+  for (let i = 0; i < blocks.length;) {
+    // Un título va con lo que le sigue
+    let j = i;
+    while (blocks[j].keep && j + 1 < blocks.length) j++;
+    const unit = blocks.slice(i, j + 1);
+    const h = unit.reduce((a, b) => a + b.h, 0);
+    if (blocks[i].newPage || used + h > PAGE_H) {
+      pages.push([]);
+      used = 0;
+    }
+    pages.at(-1)!.push(...unit.map((b) => b.html));
+    used += h;
+    i = j + 1;
+  }
+  return pages.map((p) => page(m, p.join('')));
+}
 
 const bullets = (xs: string[]) => `<ul>${xs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`;
 const doc = (m: ReportModel, pages: string[]) =>
@@ -115,15 +131,18 @@ function renderServiceHtml(m: ReportModel) {
   }
   if (body) pages.push(page(m, body));
 
-  const groups = m.photoGroups.filter((g) => g.rows.length);
+  const groups = m.photoGroups.filter((g) => g.images.length);
   if (has('fotos') && groups.length) {
     const sec = ++n;
-    groups.forEach((g, i) => {
-      pages.push(page(m, `${i === 0 ? `<h2>${sec}. REGISTRO FOTOGRÁFICO</h2>` : ''}
-        <h3>${sec}.${i + 1}. ${esc(g.title)}</h3>
-        ${isRichEmpty(g.description) ? '' : `<div class="desc">${toRichHtml(g.description)}</div>`}
-        ${g.rows.map((row) => photoRow(row, `g${i}`)).join('')}`));
-    });
+    pages.push(...paginate(m, groups.flatMap((g, i): Block[] => {
+      const desc = isRichEmpty(g.description) ? '' : toRichHtml(g.description);
+      return [
+        ...(i === 0 ? [{ html: `<h2>${sec}. REGISTRO FOTOGRÁFICO</h2>`, h: 13, keep: true, newPage: true }] : []),
+        { html: `<h3>${sec}.${i + 1}. ${esc(g.title)}</h3>`, h: 10, keep: true, newPage: i > 0 },
+        ...(desc ? [{ html: `<div class="desc">${desc}</div>`, h: textHeight(desc.replace(/<[^>]+>/g, '')), keep: true }] : []),
+        ...photoBlocks(g.images, `g${i}`),
+      ];
+    })));
   }
 
   let tail = '';
@@ -173,14 +192,14 @@ export function renderReportHtml(m: ReportModel) {
   const withPhotos = m.equipment.filter((e) => e.photos.length);
   if (has('fotos') && withPhotos.length) {
     const sec = ++n;
-    withPhotos.forEach((e, i) => {
-      pages.push(page(m, `${i === 0 ? `<h2>${sec}. REGISTRO FOTOGRÁFICO</h2>` : ''}
-        <h3>${esc(e.code)} · ${esc(e.type)} ${esc(e.capacity)}</h3>
-        <table class="ph">
-          <tr><th>Etapa</th><th>Foto 1</th><th>Foto 2</th><th>Foto 3</th></tr>
-          ${e.photos.map((st, si) => st.rows.map((row, ri) => `<tr>${ri === 0 ? `<td rowspan="${st.rows.length}">${st.stage}</td>` : ''}${row.map((img) => photoCell(img, '—', `e${i}-${si}`)).join('')}</tr>`).join('')).join('')}
-        </table>`));
-    });
+    pages.push(...paginate(m, withPhotos.flatMap((e, i): Block[] => [
+      ...(i === 0 ? [{ html: `<h2>${sec}. REGISTRO FOTOGRÁFICO</h2>`, h: 13, keep: true, newPage: true }] : []),
+      { html: `<h3>${esc(e.code)} · ${esc(e.type)} ${esc(e.capacity)}</h3>`, h: 10, keep: true, newPage: i > 0 },
+      ...e.photos.flatMap((st, si): Block[] => [
+        { html: `<div class="stg">${esc(st.stage)}</div>`, h: 9, keep: true },
+        ...photoBlocks(st.images, `e${i}-${si}`),
+      ]),
+    ])));
   }
 
   let tail = '';

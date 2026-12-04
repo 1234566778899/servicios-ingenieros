@@ -4,8 +4,8 @@ import { clampScale } from '../report/model';
 /** Vista previa del informe (HTML en un iframe). Si es editable, cada foto muestra al pasar el ratón un tirador
  *  en la esquina inferior derecha: arrastrándolo cambia el tamaño (sin deformarla), como en Word; doble clic
  *  en el tirador la deja en el tamaño automático. Al soltar llama a `onScale` con la nueva escala.
- *  Arrastrando la foto misma y soltándola sobre otra del mismo grupo (`data-grp`: misma sección u etapa y
- *  misma orientación) se intercambian: llama a `onSwap`.
+ *  Arrastrando la foto misma y soltándola sobre otra del mismo grupo (`data-grp`: misma sección o etapa
+ *  del mismo equipo) se intercambian: llama a `onSwap`.
  *  Sin parpadeo: cada versión nueva se carga en un segundo iframe oculto y se muestra cuando ya está lista
  *  (en la misma posición de desplazamiento); el anterior queda debajo hasta entonces.
  *  El iframe no ejecuta scripts: los eventos se escuchan desde aquí (sandbox con allow-same-origin). */
@@ -163,7 +163,7 @@ function attachSwap(win: Window, doc: Document, commit: (a: string, b: string) =
       drag.target?.classList.add('sw-ok');
     }
     doc.body.classList.toggle('sw-no', !!img && !ok);
-    tip.textContent = ok ? 'Soltar para intercambiar' : img ? 'Solo con fotos de la misma sección y orientación' : 'Suelta sobre otra foto';
+    tip.textContent = ok ? 'Soltar para intercambiar' : img ? 'Solo con fotos de la misma sección' : 'Suelta sobre otra foto';
     tip.style.left = `${e.clientX + 14}px`;
     tip.style.top = `${e.clientY + 18}px`;
     tip.style.display = 'block';
@@ -279,12 +279,6 @@ function attachResize(win: Window, doc: Document, commit: (id: string, scale: nu
     const { img } = drag;
     img.style.width = `${drag.w * k}px`;
     img.style.height = `${drag.h * k}px`;
-    // En las filas de fotos la caja acompaña a la foto
-    const box = img.parentElement?.classList.contains('box') ? img.parentElement : null;
-    if (box) {
-      box.style.height = `${drag.h * k}px`;
-      (box.parentElement as HTMLElement).style.width = `${drag.w * k}px`;
-    }
     tip.textContent = pct(drag.s);
     place();
   });

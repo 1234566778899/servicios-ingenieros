@@ -31,15 +31,15 @@ export interface ReportModel {
   equipment: {
     n: number; code: string; type: string; capacity: string; brandModel: string; serial: string; status: string; observation: string;
     checklist: { n: number; category: string; activity: string; result: string; value: string }[];
-    /** Solo las etapas con fotos, en filas de 3 (la última se completa con null) */
-    photos: { stage: string; rows: (ReportImage | null)[][] }[];
+    /** Solo las etapas con fotos, en su orden (se reparten por hoja con `photoRows`) */
+    photos: { stage: string; images: ReportImage[] }[];
     /** Fotos registradas del equipo (0: no sale en el registro fotográfico) */
     photoCount: number;
   }[];
   findings: { n: number; code: string; finding: string; cause: string; action: string; recommendation: string; priority: string }[];
   workItems: string[];
-  /** Secciones del registro fotográfico: filas de 3 verticales o de 2 horizontales, del mismo tamaño (ver `orientationRows`) */
-  photoGroups: { title: string; description: string; rows: ReportImage[][] }[];
+  /** Secciones del registro fotográfico, con sus fotos en orden (se reparten por hoja con `photoRows`) */
+  photoGroups: { title: string; description: string; images: ReportImage[] }[];
   conclusions: string[];
   observations: string[];
   recommendations: string[];
@@ -49,51 +49,40 @@ export interface ReportModel {
   baseName: string;
 }
 
-/** Foto vertical (más alta que ancha, con un margen para las casi cuadradas, que van con las horizontales) */
-export const isPortrait = (im: { width: number; height: number }) => im.height > im.width * 1.05;
+/** Medidas del registro fotográfico, en mm. Alto útil de la hoja A4 ≈ 250 mm (sin encabezado ni márgenes):
+ *  dos filas de fotos de 100 mm caben en una hoja junto con el título de la sección y unas líneas de descripción. */
+export const PHOTO = { width: 178, gap: 4, height: 100 } as const;
 
-/** Registro fotográfico por secciones: las verticales juntas de 3 en 3 y las horizontales juntas de 2 en 2.
- *  Cada grupo conserva el orden elegido; va primero el de la primera foto. Si al final sobran una vertical
- *  y una horizontal sueltas, van juntas en la última fila, a la misma altura. */
-export function orientationRows(list: ReportImage[]): ReportImage[][] {
-  const chunk = (xs: ReportImage[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
-  const vertical = chunk(list.filter(isPortrait), 3);
-  const horizontal = chunk(list.filter((x) => !isPortrait(x)), 2);
-  const verticalFirst = list.length > 0 && isPortrait(list[0]);
-  const lastV = vertical.at(-1);
-  const lastH = horizontal.at(-1);
-  if (lastV?.length === 1 && lastH?.length === 1) {
-    vertical.pop();
-    horizontal.pop();
-    const mixed = verticalFirst ? [...lastV, ...lastH] : [...lastH, ...lastV];
-    return verticalFirst ? [...vertical, ...horizontal, mixed] : [...horizontal, ...vertical, mixed];
-  }
-  return verticalFirst ? [...vertical, ...horizontal] : [...horizontal, ...vertical];
+/** Fila del registro fotográfico. `wide`: la foto usa todo el ancho (media hoja); si no, va en una cuadrícula de 2 columnas. */
+export interface PhotoRow { images: ReportImage[]; wide: boolean }
+
+/** Reparte las fotos como pide el cliente: de 4 en 4 en cuadrícula 2 × 2 (4 por hoja); lo que sobra:
+ *  3 → 2 arriba y 1 abajo centrada (mismo tamaño de cuadrícula), 2 → una debajo de otra a media hoja, 1 → media hoja.
+ *  Las fotos conservan el orden elegido. */
+export function photoRows(list: ReportImage[]): PhotoRow[] {
+  const rows: PhotoRow[] = [];
+  const full = list.length - (list.length % 4);
+  for (let i = 0; i < full; i += 2) rows.push({ images: list.slice(i, i + 2), wide: false });
+  const rest = list.slice(full);
+  if (rest.length === 3) rows.push({ images: rest.slice(0, 2), wide: false }, { images: rest.slice(2), wide: false });
+  else rest.forEach((im) => rows.push({ images: [im], wide: true }));
+  return rows;
 }
 
-/** Caja de cada foto según su orientación, igual en todas las filas: 3 verticales (3:4) o 2 horizontales (4:3)
- *  llenan el ancho, con un tope de altura. Una fila incompleta usa las mismas cajas (se centra, no se agranda).
- *  Después se aplica la escala de cada foto y, si la fila ya no entra en el ancho, se reduce entera.
- *  Devuelve la caja (ancho y alto) de cada foto, en las mismas unidades que `width`. */
-export function scaledRow(row: ReportImage[], width: number, gap: number, maxHeight: number) {
-  const box = (portrait: boolean) => {
-    const slots = portrait ? 3 : 2;
-    const ratio = portrait ? 3 / 4 : 4 / 3;
-    const h = Math.min(maxHeight, (width - gap * (slots - 1)) / slots / ratio);
-    return { w: h * ratio, h };
-  };
-  let base = row.map((im) => box(isPortrait(im)));
-  // Fila mixta (la vertical y la horizontal que sobraron): las dos a la misma altura, la de la vertical si entra
-  if (new Set(row.map(isPortrait)).size > 1) {
-    const ratios = base.map((b) => b.w / b.h);
-    const h = Math.min(Math.max(...base.map((b) => b.h)), (width - gap * (row.length - 1)) / ratios.reduce((a, r) => a + r, 0));
-    base = ratios.map((r) => ({ w: h * r, h }));
-  }
-  const boxes = row.map((im, i) => ({ w: base[i].w * im.scale, h: base[i].h * im.scale }));
-  const free = width - gap * (row.length - 1);
-  const total = boxes.reduce((a, b) => a + b.w, 0);
+/** Tamaño de cada foto de la fila (en las unidades de `width`/`gap`/`height`) y el ancho de su celda.
+ *  Cada foto se encaja sin recortar en su caja (media columna o todo el ancho × `height`) y se le aplica su escala;
+ *  si la fila ya no entra en el ancho, se reduce entera. La celda es al menos de media columna, para que las
+ *  fotos de la cuadrícula queden alineadas. */
+export function rowLayout(row: PhotoRow, width: number, gap: number, height: number) {
+  const col = row.wide ? width : (width - gap) / 2;
+  const sizes = row.images.map((im) => fitImage(im, col, height, Infinity));
+  const free = width - gap * (row.images.length - 1);
+  const total = sizes.reduce((a, b) => a + b.w, 0);
   const k = total > free ? free / total : 1;
-  return boxes.map((b) => ({ w: b.w * k, h: b.h * k }));
+  const fitted = sizes.map((x) => ({ w: x.w * k, h: x.h * k }));
+  const cells = fitted.map((x) => Math.max(x.w, col));
+  const fits = cells.reduce((a, c) => a + c, 0) + gap * (cells.length - 1) <= width + 0.01;
+  return fitted.map((x, i) => ({ ...x, cell: fits ? cells[i] : x.w }));
 }
 
 /** Foto ajustada a la caja (boxW × boxH) conservando la proporción, por su escala y sin pasar de maxW de ancho */
@@ -106,26 +95,26 @@ export function fitImage(im: ReportImage, boxW: number, boxH: number, maxW = box
 /** Copia del modelo con otras escalas (las que se acaban de cambiar en la vista previa, sin volver a descargar fotos) */
 export function withScales(m: ReportModel, scales: Record<string, number>): ReportModel {
   if (!Object.keys(scales).length) return m;
-  const sc = <T extends ReportImage | null>(im: T): T => (im && scales[im.id] !== undefined ? { ...im, scale: scales[im.id] } : im);
+  const sc = (im: ReportImage): ReportImage => (scales[im.id] !== undefined ? { ...im, scale: scales[im.id] } : im);
   return {
     ...m,
-    equipment: m.equipment.map((e) => ({ ...e, photos: e.photos.map((st) => ({ ...st, rows: st.rows.map((r) => r.map(sc)) })) })),
-    photoGroups: m.photoGroups.map((g) => ({ ...g, rows: g.rows.map((r) => r.map(sc)) })),
+    equipment: m.equipment.map((e) => ({ ...e, photos: e.photos.map((st) => ({ ...st, images: st.images.map(sc) })) })),
+    photoGroups: m.photoGroups.map((g) => ({ ...g, images: g.images.map(sc) })),
   };
 }
 
 /** Copia del modelo con dos fotos intercambiadas (arrastrando en la vista previa, sin volver a descargar fotos).
- *  Solo se intercambian dentro de la misma sección/etapa y con la misma orientación: la distribución no cambia. */
+ *  Solo se intercambian dentro de la misma sección o etapa del mismo equipo. */
 export function withSwap(m: ReportModel, a: string, b: string): ReportModel {
-  const all = [...m.photoGroups.flatMap((g) => g.rows.flat()), ...m.equipment.flatMap((e) => e.photos.flatMap((st) => st.rows.flat()))];
+  const all = [...m.photoGroups.flatMap((g) => g.images), ...m.equipment.flatMap((e) => e.photos.flatMap((st) => st.images))];
   const A = all.find((x) => x?.id === a);
   const B = all.find((x) => x?.id === b);
   if (!A || !B) return m;
-  const sw = <T extends ReportImage | null>(im: T): T => (im?.id === a ? (B as T) : im?.id === b ? (A as T) : im);
+  const sw = (im: ReportImage): ReportImage => (im.id === a ? B : im.id === b ? A : im);
   return {
     ...m,
-    equipment: m.equipment.map((e) => ({ ...e, photos: e.photos.map((st) => ({ ...st, rows: st.rows.map((r) => r.map(sw)) })) })),
-    photoGroups: m.photoGroups.map((g) => ({ ...g, rows: g.rows.map((r) => r.map(sw)) })),
+    equipment: m.equipment.map((e) => ({ ...e, photos: e.photos.map((st) => ({ ...st, images: st.images.map(sw) })) })),
+    photoGroups: m.photoGroups.map((g) => ({ ...g, images: g.images.map(sw) })),
   };
 }
 
@@ -225,15 +214,6 @@ export async function buildReportModel(
   };
   /** Descarga las fotos (sin las que fallen: se avisa con failedPhotos) */
   const images = async (list: Photo[]) => (await Promise.all(list.map(image))).filter((x): x is ReportImage => !!x);
-  /** Parte la lista en filas de n, completando la última con null */
-  const rowsOf = (images: (ReportImage | null)[], n: number) => {
-    const rows: (ReportImage | null)[][] = [];
-    for (let i = 0; i < images.length; i += n) {
-      const row = images.slice(i, i + n);
-      rows.push([...row, ...Array(n - row.length).fill(null)]);
-    }
-    return rows;
-  };
 
   const equipment = await Promise.all(
     b.equipment.map(async (e, i) => {
@@ -243,9 +223,9 @@ export async function buildReportModel(
       const photos = await Promise.all(
         STAGES.map(async (st) => {
           const list = b.photos.filter((x) => x.service_equipment_id === e.id && x.stage === st.id).sort((x, y) => x.position - y.position);
-          return { stage: st.label.toUpperCase(), rows: rowsOf(await images(list), 3) };
+          return { stage: st.label.toUpperCase(), images: await images(list) };
         }),
-      ).then((xs) => xs.filter((st) => st.rows.length));
+      ).then((xs) => xs.filter((st) => st.images.length));
       return {
         photoCount,
         // Por orden y no por la posición guardada: al quitar equipos quedan huecos (1, 2, 4…)
@@ -269,8 +249,7 @@ export async function buildReportModel(
   const photoGroups = await Promise.all(
     [...b.photoGroups].sort((x, y) => x.position - y.position).map(async (g) => {
       const list = b.photos.filter((p) => p.group_id === g.id).sort((x, y) => x.position - y.position);
-      const rows = orientationRows((await images(list)).filter((x): x is ReportImage => !!x));
-      return { title: g.title.toUpperCase(), description: g.description ?? '', rows };
+      return { title: g.title.toUpperCase(), description: g.description ?? '', images: await images(list) };
     }),
   );
 

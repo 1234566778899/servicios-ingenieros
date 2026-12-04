@@ -3,7 +3,7 @@ import {
   TableRow, TextRun, VerticalAlign, WidthType,
 } from 'docx';
 import { siteAddress } from '../lib/format';
-import { fitImage, scaledRow, type ReportImage, type ReportModel } from './model';
+import { PHOTO, photoRows, rowLayout, type PhotoRow, type ReportImage, type ReportModel } from './model';
 import { richBlocks } from '../lib/richText';
 import logoDataUrl from '../assets/logo.png?inline';
 
@@ -52,13 +52,23 @@ const table = (head: string[], rows: string[][], widths?: number[], colorize?: (
 const h2 = (text: string, pageBreakBefore = false) =>
   new Paragraph({
     pageBreakBefore,
+    keepNext: true,
     spacing: { before: 240, after: 120 },
     shading: { type: ShadingType.CLEAR, fill: LIGHT, color: 'auto' },
     border: { left: { style: BorderStyle.SINGLE, size: 24, color: BLUE, space: 4 } },
     children: [new TextRun({ text, bold: true, size: 22, font: 'Arial' })],
   });
 
-const h3 = (text: string, pageBreakBefore = false) => new Paragraph({ pageBreakBefore, spacing: { before: 160, after: 80 }, children: [new TextRun({ text, bold: true, size: 20, font: 'Arial' })] });
+const h3 = (text: string, pageBreakBefore = false) => new Paragraph({ pageBreakBefore, keepNext: true, spacing: { before: 160, after: 80 }, children: [new TextRun({ text, bold: true, size: 20, font: 'Arial' })] });
+
+/** Etapa de las fotos de un equipo (ANTES, DURANTE, DESPUÉS): va en la misma hoja que su primera fila de fotos */
+const stageTitle = (text: string) => new Paragraph({
+  keepNext: true,
+  spacing: { before: 120, after: 100 },
+  shading: { type: ShadingType.CLEAR, fill: 'F3F3F3', color: 'auto' },
+  border: { left: { style: BorderStyle.SINGLE, size: 18, color: BLUE, space: 4 } },
+  children: [new TextRun({ text, bold: true, size: 19, font: 'Arial' })],
+});
 
 function headerTable(m: ReportModel) {
   return new Table({
@@ -137,26 +147,20 @@ const richParagraphs = (value?: string | null) => richBlocks(value).map((b) => n
   ],
 }));
 
-/** Celda de foto de un equipo: la imagen (con sus figuras) y, si lo hay, el comentario debajo.
- *  Caja de 170 × 125 px a escala 1; al agrandarla el tope es el ancho de la celda (~190 px). */
-const photoCell = (im: ReportImage | null, width: number, empty = '') => cell(im
-  ? [
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [img(im, fitImage(im, 170, 125, 190))] }),
-      ...(im.caption ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: im.caption, size: 14, color: '444444', font: 'Arial' })] })] : []),
-    ]
-  : [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: empty, font: 'Arial' })] })], { width });
-
 const NONE = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
 const noBorders = { top: NONE, bottom: NONE, left: NONE, right: NONE };
 
-/** Fila de fotos sin bordes: hasta 3, a la misma altura y centradas (si la última queda sola sale al medio).
+/** Fila de fotos sin bordes (ver `photoRows`): 2 en cuadrícula o 1 a todo el ancho (media hoja), centradas.
  *  Una tabla por fila, con un párrafo en medio para que Word no las una.
- *  Medidas en px (96 ppp): ~673 de ancho útil, 8 entre fotos (márgenes de celda), 250 de alto como máximo. */
+ *  Medidas en px (96 ppp): ~674 de ancho útil, 8 entre fotos (márgenes de celda), 100 mm (378 px) de alto por foto. */
 const PX = 15; // twips por px
 const PAD = 60; // margen izquierdo/derecho de cada celda, en twips
-const photoRow = (row: ReportImage[]) => {
-  const boxes = scaledRow(row, CONTENT / PX, (PAD * 2) / PX, 250);
-  const cols = boxes.map((b) => Math.floor(b.w * PX + PAD * 2));
+const GAP = (PAD * 2) / PX;
+const MM = 96 / 25.4; // px por mm
+const photoRow = (row: PhotoRow) => {
+  // Cada celda lleva su margen (un GAP en total), así la fila no pasa del ancho útil
+  const sizes = rowLayout(row, CONTENT / PX - GAP, GAP, PHOTO.height * MM);
+  const cols = sizes.map((x) => Math.floor(x.cell * PX + PAD * 2));
   return [
     new Table({
       alignment: AlignmentType.CENTER,
@@ -165,13 +169,13 @@ const photoRow = (row: ReportImage[]) => {
       borders: { ...noBorders, insideHorizontal: NONE, insideVertical: NONE },
       rows: [new TableRow({
         cantSplit: true,
-        children: row.map((im, i) => new TableCell({
+        children: row.images.map((im, i) => new TableCell({
           borders: noBorders,
           verticalAlign: VerticalAlign.CENTER,
           width: { size: cols[i], type: WidthType.DXA },
           margins: { top: 0, bottom: 0, left: PAD, right: PAD },
           children: [
-            new Paragraph({ alignment: AlignmentType.CENTER, children: [img(im, fitImage({ ...im, scale: 1 }, boxes[i].w, boxes[i].h))] }),
+            new Paragraph({ alignment: AlignmentType.CENTER, children: [img(im, sizes[i])] }),
             ...(im.caption ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: im.caption, size: 14, color: '444444', font: 'Arial' })] })] : []),
           ],
         })),
@@ -180,6 +184,7 @@ const photoRow = (row: ReportImage[]) => {
     new Paragraph({ spacing: { after: 0 }, children: [new TextRun({ text: '', size: 8 })] }),
   ];
 };
+const photoBlock = (images: ReportImage[]) => photoRows(images).flatMap(photoRow);
 
 /** Salto de página al empezar un bloque (como las páginas de la vista previa), salvo al inicio del documento. */
 function pager(body: unknown[]) {
@@ -190,7 +195,7 @@ function pager(body: unknown[]) {
   };
 }
 
-/** Servicio sin equipos: secciones numeradas según lo que tenga y fotos por sección (3 verticales o 2 horizontales por fila).
+/** Servicio sin equipos: secciones numeradas según lo que tenga y fotos por sección (4 por hoja, ver `photoRows`).
  *  Las secciones sin datos no aparecen. */
 function serviceBody(m: ReportModel) {
   const has = (k: string) => m.sections.includes(k);
@@ -204,7 +209,7 @@ function serviceBody(m: ReportModel) {
     if (m.prevDetails.length) body.push(h2(`${++n}. DETALLES PREVIOS`, pg.take()), ...bullets(m.prevDetails));
     if (m.workItems.length) body.push(h2(`${++n}. TRABAJOS REALIZADOS`, pg.take()), ...bullets(m.workItems));
   }
-  const groups = m.photoGroups.filter((g) => g.rows.length);
+  const groups = m.photoGroups.filter((g) => g.images.length);
   if (has('fotos') && groups.length) {
     const sec = ++n;
     pg.block();
@@ -212,7 +217,7 @@ function serviceBody(m: ReportModel) {
       if (i === 0) body.push(h2(`${sec}. REGISTRO FOTOGRÁFICO`, pg.take()));
       body.push(h3(`${sec}.${i + 1}. ${g.title}`, i > 0));
       body.push(...richParagraphs(g.description));
-      body.push(...g.rows.flatMap(photoRow));
+      body.push(...photoBlock(g.images));
     });
   }
   if (has('conclusiones')) {
@@ -280,20 +285,7 @@ function equipmentBody(m: ReportModel) {
     for (const [i, e] of withPhotos.entries()) {
       if (i === 0) body.push(h2(`${sec}. REGISTRO FOTOGRÁFICO`, pg.take()));
       body.push(h3(`${e.code} · ${e.type} ${e.capacity}`, i > 0));
-      body.push(new Table({
-        width: { size: CONTENT, type: WidthType.DXA },
-        columnWidths: [10, 30, 30, 30].map(dxa),
-        rows: [
-          new TableRow({ tableHeader: true, children: ['ETAPA', 'FOTO 1', 'FOTO 2', 'FOTO 3'].map((h, k) => cell(h, { head: true, width: k ? 30 : 10 })) }),
-          ...e.photos.flatMap((st) => st.rows.map((row, ri) => new TableRow({
-            cantSplit: true,
-            children: [
-              ...(ri === 0 ? [cell(st.stage, { shade: 'F3F3F3', width: 10, rowSpan: st.rows.length })] : []),
-              ...row.map((im) => photoCell(im, 30, '—')),
-            ],
-          }))),
-        ],
-      }));
+      for (const st of e.photos) body.push(stageTitle(st.stage), ...photoBlock(st.images));
     }
   }
   pg.block();
