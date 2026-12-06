@@ -4,7 +4,7 @@ const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron')
 const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
 
-const APP_URL = process.env.NORDICO_URL || 'https://servicios-ingenieros.vercel.app';
+const APP_URL = process.env.NORDICO_URL || 'https://servicios-ingenieros.pages.dev';
 const APP_ORIGIN = new URL(APP_URL).origin;
 const RETRY_URL = 'nordico://reintentar';
 const EXT = {
