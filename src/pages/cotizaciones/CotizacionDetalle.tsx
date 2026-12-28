@@ -14,6 +14,7 @@ import { useCatalogs } from '../../lib/catalogs';
 import { useRouter } from '../../lib/router';
 import { must, supabase } from '../../lib/supabase';
 import { useAsync } from '../../lib/useAsync';
+import { saveBlob } from '../../lib/download';
 import { useNotify } from '../../lib/toast';
 import { friendlyError } from '../../lib/errors';
 import { fmtDate, fmtDateTime, siteAddress } from '../../lib/format';
@@ -89,11 +90,7 @@ export function CotizacionDetalle({ id }: { id: string }) {
   }, [tab, ready, makePdf]);
   const download = async () => {
     const { blob, name } = await makePdf();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    saveBlob(blob, name);
   };
 
   if (!data) return error ? <ErrorBar error={error} /> : <Loading />;

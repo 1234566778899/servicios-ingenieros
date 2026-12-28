@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Button, Caption1, Dropdown, Field, Input, Link, MessageBar, MessageBarBody, Option, Spinner, Table, TableBody, TableCell,
-  TableHeader, TableHeaderCell, TableRow, Text, makeStyles, tokens,
+  TableHeader, TableHeaderCell, TableRow, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, BuildingShop20Regular, Dismiss20Regular, Search20Regular, Settings20Regular } from '@fluentui/react-icons';
 import { ErrorBar, PageHeader, Section, StatusBadge } from '../../components/common';
@@ -18,7 +18,6 @@ import type { Quote } from '../../lib/types';
 import { QuoteSettingsDialog } from './QuoteSettingsDialog';
 
 const useStyles = makeStyles({
-  kpis: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '16px', marginBottom: '16px', '@media (max-width: 1000px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } },
   filters: { display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '12px' },
   row: { cursor: 'pointer' },
   num: { textAlign: 'right', justifyContent: 'flex-end', fontVariantNumeric: 'tabular-nums' },
@@ -54,7 +53,6 @@ export function Cotizaciones() {
     const res = await query;
     return { rows: must(res) as Quote[], total: res.count ?? 0 };
   }, [q, clientId, status, from, to, page, size]);
-  const stats = useAsync(async () => must(await supabase.rpc('quote_stats')) as Record<string, number>, []);
 
   useEffect(() => {
     if (typed === q) return;
@@ -73,13 +71,6 @@ export function Cotizaciones() {
   const set = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(0); };
   const filtered = !!(typed || clientId || status || from || to);
   const clear = () => { setTyped(''); setQ(''); setClientId(''); setStatus(''); setFrom(''); setTo(''); setPage(0); };
-  const st = stats.data ?? {};
-  const kpis = [
-    { label: 'Borradores', value: st.borradores ?? '—', note: 'por terminar o enviar' },
-    { label: 'Esperando respuesta', value: st.enviadas ?? '—', note: `${money(st.enviadas_monto)} · ${st.vencidas ?? 0} vencidas` },
-    { label: 'Aprobadas este mes', value: st.aprobadas_mes ?? '—', note: money(st.aprobadas_mes_monto) },
-    { label: 'Aprobadas sin servicio', value: st.sin_servicio ?? '—', note: 'pendientes de programar' },
-  ];
 
   return (
     <>
@@ -91,16 +82,7 @@ export function Cotizaciones() {
             {manage && <Button appearance="primary" icon={<Add20Regular />} onClick={() => navigate('/cotizaciones/nueva')}>Nueva cotización</Button>}
           </>
         } />
-      <ErrorBar error={error ?? stats.error} />
-      <div className={s.kpis}>
-        {kpis.map((k) => (
-          <Section key={k.label}>
-            <Caption1 block style={{ color: tokens.colorNeutralForeground3 }}>{k.label}</Caption1>
-            <Text block size={700} weight="semibold">{k.value}</Text>
-            <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{k.note}</Caption1>
-          </Section>
-        ))}
-      </div>
+      <ErrorBar error={error} />
       <Section>
         <div className={s.filters}>
           <Field label="Buscar">

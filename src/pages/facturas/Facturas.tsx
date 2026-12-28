@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Button, Caption1, Dropdown, Field, Input, Link, MessageBar, MessageBarBody, Option, Spinner, Table, TableBody, TableCell,
-  TableHeader, TableHeaderCell, TableRow, Text, makeStyles, tokens,
+  TableHeader, TableHeaderCell, TableRow, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, Dismiss20Regular, Search20Regular, Settings20Regular } from '@fluentui/react-icons';
 import { ClientPicker } from '../../components/ClientPicker';
@@ -20,7 +20,6 @@ import type { Invoice } from '../../lib/types';
 import { BillingSettingsDialog } from './BillingSettingsDialog';
 
 const useStyles = makeStyles({
-  kpis: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '16px', marginBottom: '16px', '@media (max-width: 1000px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } },
   filters: { display: 'flex', gap: '12px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '12px' },
   row: { cursor: 'pointer' },
   num: { textAlign: 'right', justifyContent: 'flex-end', fontVariantNumeric: 'tabular-nums' },
@@ -69,7 +68,6 @@ export function Facturas() {
     const res = await query;
     return { rows: must(res) as Invoice[], total: res.count ?? 0 };
   }, [q, clientId, status, sunat, type, from, to, page, size]);
-  const stats = useAsync(async () => must(await supabase.rpc('invoice_stats')) as Record<string, number>, []);
 
   useEffect(() => {
     if (typed === q) return;
@@ -88,13 +86,6 @@ export function Facturas() {
   const set = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(0); };
   const filtered = !!(typed || clientId || status || sunat || type || from || to);
   const clear = () => { setTyped(''); setQ(''); setClientId(''); setStatus(''); setSunat(''); setType(''); setFrom(''); setTo(''); setPage(0); };
-  const st = stats.data;
-  const kpis = [
-    { label: 'Por cobrar', value: st && money(st.por_cobrar), note: `${st?.por_cobrar_n ?? 0} comprobantes` },
-    { label: 'Vencido', value: st && money(st.vencido), note: `${st?.vencido_n ?? 0} comprobantes` },
-    { label: 'Facturado este mes', value: st && money(st.facturado_mes), note: 'con IGV, menos notas de crédito' },
-    { label: 'Cobrado este mes', value: st && money(st.cobrado_mes), note: `${st?.borradores ?? 0} borradores por emitir` },
-  ];
 
   return (
     <>
@@ -105,16 +96,7 @@ export function Facturas() {
             {manage && <Button appearance="primary" icon={<Add20Regular />} onClick={() => navigate('/facturas/nueva')}>Nueva factura</Button>}
           </>
         } />
-      <ErrorBar error={error ?? stats.error} />
-      <div className={s.kpis}>
-        {kpis.map((k) => (
-          <Section key={k.label}>
-            <Caption1 block style={{ color: tokens.colorNeutralForeground3 }}>{k.label}</Caption1>
-            <Text block size={600} weight="semibold">{k.value ?? '—'}</Text>
-            <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{k.note}</Caption1>
-          </Section>
-        ))}
-      </div>
+      <ErrorBar error={error} />
       <Section>
         <div className={s.filters}>
           <Field label="Buscar">

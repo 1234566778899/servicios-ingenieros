@@ -4,7 +4,7 @@ import {
   MenuTrigger, MessageBar, MessageBarBody, Option, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Textarea, makeStyles, tokens,
 } from '@fluentui/react-components';
 import {
-  Add20Regular, ArrowClockwise20Regular, ArrowUndo20Regular, Attach20Regular, Checkmark20Regular, Delete16Regular, Delete20Regular, DocumentArrowLeft20Regular, Edit20Regular,
+  Add20Regular, ArrowClockwise20Regular, ArrowDownload20Regular, ArrowUndo20Regular, Attach20Regular, Checkmark20Regular, Delete16Regular, Delete20Regular, DocumentArrowLeft20Regular, Edit20Regular,
   MoreHorizontal20Regular, Prohibited20Regular, Send20Regular,
 } from '@fluentui/react-icons';
 import { AsyncButton, ErrorBar, Loading, PageHeader, Section, StatusBadge } from '../../components/common';
@@ -18,7 +18,8 @@ import { must, supabase } from '../../lib/supabase';
 import { useAsync } from '../../lib/useAsync';
 import { useNotify } from '../../lib/toast';
 import { fmtDate, fmtDateTime, today } from '../../lib/format';
-import { lineTotal, money } from '../../lib/quotes';
+import { saveBlob } from '../../lib/download';
+import { lineTotal, loadSettings, money } from '../../lib/quotes';
 import { PAYMENT_METHODS, attachInvoiceFile, invoiceFileUrl, loadBillingSettings, loadInvoice, loadInvoiceNumbers, loadPayments, providerAction, shownInvoiceStatus, shownSunat } from '../../lib/invoices';
 import type { Invoice, InvoicePayment, Service } from '../../lib/types';
 
@@ -95,6 +96,14 @@ export function FacturaDetalle({ id }: { id: string }) {
       if (w) { w.opener = null; w.location.href = url; } else window.location.href = url;
     } catch (e) { w?.close(); throw e; }
   };
+  // El PDF oficial si está; si no, una copia interna con los datos registrados
+  const download = async () => {
+    const { renderInvoicePdf, invoiceFileName } = await import('../../report/invoicePdf');
+    if (v.pdf_path) return saveBlob(must(await supabase.storage.from('invoices').download(v.pdf_path)) as Blob, invoiceFileName(v));
+    const blob = await renderInvoicePdf({ invoice: v, items, settings: await loadSettings(), quotes: data.quotes.map((x) => x.code), original: data.original?.code ?? null });
+    saveBlob(blob, `Copia interna ${invoiceFileName(v)}`);
+    notify('Copia interna descargada', 'success', 'Para descargar el comprobante oficial, adjunta su PDF en «Archivos del comprobante».');
+  };
   const attach = async (kind: 'pdf' | 'xml', file?: File) => {
     if (!file) return;
     try { await attachInvoiceFile(v, kind, file); await done(`${kind.toUpperCase()} adjuntado`); } catch (e: any) { notify('No se pudo adjuntar', 'error', e.message); }
@@ -125,8 +134,9 @@ export function FacturaDetalle({ id }: { id: string }) {
     <>
       <PageHeader crumbs={[{ label: 'Inicio', to: '/' }, { label: 'Facturas', to: '/facturas' }, { label: v.code ?? 'Borrador' }]} title={name}
         badges={<><StatusBadge status={shownInvoiceStatus(v)} />{draft && <Caption1>Al emitir será {next}</Caption1>}</>}
-        actions={manage && (
-          <>
+        actions={<>
+          {!draft && <AsyncButton icon={<ArrowDownload20Regular />} onClick={v.pdf_path || !v.pdf_url ? download : () => openFile('pdf')}>Descargar comprobante</AsyncButton>}
+          {manage && <>
             {(sending || (issued && v.sunat_status === 'Pendiente' && v.provider !== 'manual')) && <AsyncButton icon={<ArrowClockwise20Regular />} onClick={() => send('consultar')}>Consultar estado</AsyncButton>}
             {draft && !sending && <Button icon={<Edit20Regular />} onClick={() => navigate(`/facturas/${id}/editar`)}>Editar</Button>}
             {draft && !sending && (electronic
@@ -144,8 +154,8 @@ export function FacturaDetalle({ id }: { id: string }) {
                 </MenuList></MenuPopover>
               </Menu>
             )}
-          </>
-        )} />
+          </>}
+        </>} />
       <ErrorBar error={error} />
       {v.status_note && <MessageBar style={{ marginBottom: 12 }}><MessageBarBody>{v.status}: {v.status_note}</MessageBarBody></MessageBar>}
       {v.sunat_status === 'Rechazada' && <MessageBar intent="error" style={{ marginBottom: 12 }}><MessageBarBody>SUNAT rechazó este comprobante{v.sunat_message ? `: ${v.sunat_message}` : '.'} {draft ? 'Corrígelo y vuelve a emitirlo.' : 'No tiene validez: anúlalo y emite otro.'}</MessageBarBody></MessageBar>}
