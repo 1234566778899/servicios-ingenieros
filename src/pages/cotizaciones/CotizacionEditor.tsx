@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Button, Caption1, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, MessageBar, MessageBarBody,
-  Option, Popover, PopoverSurface, Text, Textarea, Tooltip, makeStyles, mergeClasses, tokens,
+  Button, Caption1, Combobox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody,
+  Option, Popover, PopoverSurface, Text, Textarea, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
-import { Add20Regular, ArrowDown16Regular, ArrowUp16Regular, Copy16Regular, Delete16Regular, Save20Regular } from '@fluentui/react-icons';
+import { Add20Regular, ArrowDown16Regular, ArrowUp16Regular, Copy16Regular, Delete16Regular, MoreHorizontal20Regular, Save20Regular } from '@fluentui/react-icons';
 import { AsyncButton, ErrorBar, Loading, PageHeader, Section } from '../../components/common';
+import { ClientPicker } from '../../components/ClientPicker';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { DateInput } from '../../components/DateInput';
 import { NumInput } from '../../components/NumInput';
@@ -28,15 +29,18 @@ const useStyles = makeStyles({
   span2: { gridColumn: 'span 2', '@media (max-width: 600px)': { gridColumn: 'auto' } },
   col: { display: 'flex', flexDirection: 'column', gap: '16px' },
   scroll: { overflowX: 'auto' },
+  // Una fila por ítem: primero lo que ve el cliente y después lo interno. En pantallas chicas se desplaza de lado
   row: {
-    display: 'grid', gridTemplateColumns: '22px minmax(180px, 1fr) 132px 56px 64px 88px 88px 78px 98px 98px 96px', gap: '6px', alignItems: 'start', minWidth: '1060px', padding: '4px 0',
+    display: 'grid', gridTemplateColumns: '20px minmax(220px, 3fr) 58px 66px 90px 104px minmax(150px, 1fr) 90px 78px 92px 32px', gap: '6px', alignItems: 'start', minWidth: '1062px', padding: '6px 0',
     '& .fui-Input, & .fui-Combobox': { minWidth: 0, width: '100%' }, '& input': { minWidth: 0, width: '100%' },
   },
-  head: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, marginBottom: '4px' },
+  head: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+  all: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', '& .fui-Combobox': { minWidth: 0, width: '240px' }, '& input': { minWidth: 0, width: '100%' } },
+  foot: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', paddingTop: '12px' },
   right: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
   calc: { paddingTop: '6px' },
-  tools: { display: 'flex', paddingTop: '4px' },
-  desc: { width: '100%', minHeight: '32px', '& textarea': { minHeight: '30px', fieldSizing: 'content' } as any },
+  amount: { paddingRight: '12px' },
+  desc: { width: '100%', minHeight: '32px', '& textarea': { minHeight: '30px', paddingTop: '5px', paddingBottom: '5px', fieldSizing: 'content' } as any },
   suggestions: { padding: '4px', width: '460px', maxWidth: '90vw', maxHeight: '260px', overflowY: 'auto' },
   suggestion: { display: 'block', width: '100%', textAlign: 'left', border: 0, background: 'none', font: 'inherit', color: 'inherit', padding: '6px 8px', cursor: 'pointer', borderRadius: tokens.borderRadiusMedium, ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover } },
   bottom: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px 300px', gap: '16px', alignItems: 'start', '@media (max-width: 1200px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
@@ -92,7 +96,7 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
       });
   const [items, setItems] = useState<QuoteItem[]>(() => (loaded?.items.length ? loaded.items : [newItem()]));
   const [suppliers, setSuppliers] = useState(initialSuppliers);
-  const [supplierFor, setSupplierFor] = useState<{ item: string; name: string } | null>(null);
+  const [supplierFor, setSupplierFor] = useState<{ /** null: para todos los ítems */ item: string | null; name: string } | null>(null);
   const [currencyTo, setCurrencyTo] = useState<Quote['currency'] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [leave, setLeave] = useState<(() => void) | null>(null);
@@ -106,7 +110,10 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const patch = (id: string, p: Partial<QuoteItem>) => setItems((l) => l.map((i) => (i.id === id ? { ...i, ...p } : i)));
-  const add = () => { const i = newItem(); setItems((l) => [...l, i]); setFocusId(i.id); };
+  // undefined: los ítems tienen proveedores distintos
+  const common = items.every((i) => i.supplier_id === items[0].supplier_id) ? items[0].supplier_id : undefined;
+  const setAll = (supplier_id: string | null) => setItems((l) => l.map((i) => ({ ...i, supplier_id })));
+  const add = () => { const i = { ...newItem(), supplier_id: common ?? null }; setItems((l) => [...l, i]); setFocusId(i.id); };
   const move = (n: number, d: number) => setItems((l) => { const c = [...l]; [c[n], c[n + d]] = [c[n + d], c[n]]; return c; });
 
   const pickClient = (id: string) => {
@@ -163,9 +170,7 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
         <Section title="Cliente y servicio">
           <div className={s.form}>
             <Field label="Cliente" required>
-              <Dropdown placeholder="Elige un cliente" selectedOptions={[form.client_id]} value={form.client_id ? cat.clientName(form.client_id) : ''} onOptionSelect={(_, d) => pickClient(d.optionValue!)}>
-                {cat.clients.map((c) => <Option key={c.id} value={c.id}>{c.name}</Option>)}
-              </Dropdown>
+              <ClientPicker value={form.client_id} onChange={pickClient} />
             </Field>
             <Field label="Sede"><SitePicker clientId={form.client_id} value={form.site_id} onChange={(id) => {
               const st = cat.allSites.find((x) => x.id === id);
@@ -199,19 +204,25 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
           </div>
         </Section>
 
-        <Section title="Ítems" subtitle="Precios y costos sin IGV" actions={<Button icon={<Add20Regular />} onClick={add}>Agregar ítem</Button>}>
+        <Section title="Ítems" subtitle="Sin IGV. El cliente no ve proveedor, costo, comisión ni utilidad."
+          actions={<div className={s.all}>
+            <Caption1>Proveedor para todos</Caption1>
+            <SupplierPicker label="Proveedor para todos los ítems" suppliers={suppliers} value={common ?? null} mixed={common === undefined} onChange={setAll} onCreate={(name) => setSupplierFor({ item: null, name })} />
+          </div>}>
           <div className={s.scroll}>
             <div className={mergeClasses(s.row, s.head)}>
-              <span>N.º</span><span>Descripción</span><span>Proveedor</span><span>Und.</span>
-              {['Cantidad', 'P. unitario', 'C. unitario', 'Comisión', 'Importe', 'Utilidad'].map((h) => <span key={h} className={s.right}>{h}</span>)}<span />
+              <span>N.º</span><span>Descripción</span><span>Unidad</span>
+              {['Cantidad', 'P. unitario'].map((h) => <span key={h} className={s.right}>{h}</span>)}<span className={mergeClasses(s.right, s.amount)}>Importe</span>
+              <span>Proveedor</span>
+              {['C. unitario', 'Comisión', 'Utilidad'].map((h) => <span key={h} className={s.right}>{h}</span>)}<span />
             </div>
             {items.map((i, n) => {
               const total = lineTotal(i.quantity, i.unit_price);
               const profit = total - lineTotal(i.quantity, i.unit_cost) - i.commission;
               const enter = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && n === items.length - 1) { e.preventDefault(); add(); } };
               return (
-                <div key={i.id} className={s.row}>
-                  <span className={s.calc}>{n + 1}</span>
+                <div key={i.id} className={s.row} role="group" aria-label={`Ítem ${n + 1}`}>
+                  <Text className={s.calc}>{n + 1}</Text>
                   <DescriptionInput value={i.description} history={history} focus={focusId === i.id} currency={form.currency} onChange={(v) => patch(i.id, { description: v })}
                     onPick={(h) => patch(i.id, {
                       description: h.description, unit: h.unit,
@@ -219,23 +230,30 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
                       // El último precio solo sirve si es de la misma moneda, y no pisa lo ya escrito
                       ...(h.currency === form.currency ? { unit_price: i.unit_price || h.unit_price, unit_cost: i.unit_cost || h.unit_cost } : {}),
                     })} />
-                  <SupplierPicker suppliers={suppliers} value={i.supplier_id} onChange={(v) => patch(i.id, { supplier_id: v })} onCreate={(name) => setSupplierFor({ item: i.id, name })} />
                   <Input aria-label="Unidad" value={i.unit} onChange={(_, d) => patch(i.id, { unit: d.value.toUpperCase() })} />
                   <NumInput label="Cantidad" value={i.quantity} decimals={3} onChange={(v) => patch(i.id, { quantity: v })} onKeyDown={enter} />
                   <NumInput label="Precio unitario" value={i.unit_price} onChange={(v) => patch(i.id, { unit_price: v })} onKeyDown={enter} />
+                  <Text weight="semibold" className={mergeClasses(s.right, s.calc, s.amount)}>{m(total)}</Text>
+                  <SupplierPicker label="Proveedor" suppliers={suppliers} value={i.supplier_id} onChange={(v) => patch(i.id, { supplier_id: v })} onCreate={(name) => setSupplierFor({ item: i.id, name })} />
                   <NumInput label="Costo unitario" value={i.unit_cost} onChange={(v) => patch(i.id, { unit_cost: v })} onKeyDown={enter} />
                   <NumInput label="Comisión" value={i.commission} onChange={(v) => patch(i.id, { commission: v })} onKeyDown={enter} />
-                  <Text className={mergeClasses(s.right, s.calc)}>{m(total)}</Text>
-                  <Text className={mergeClasses(s.right, s.calc)} style={profit < 0 ? { color: tokens.colorPaletteRedForeground1 } : undefined}>{m(profit)}</Text>
-                  <div className={s.tools}>
-                    <Button size="small" appearance="subtle" icon={<ArrowUp16Regular />} aria-label="Subir" disabled={n === 0} onClick={() => move(n, -1)} />
-                    <Button size="small" appearance="subtle" icon={<ArrowDown16Regular />} aria-label="Bajar" disabled={n === items.length - 1} onClick={() => move(n, 1)} />
-                    <Tooltip content="Duplicar" relationship="label"><Button size="small" appearance="subtle" icon={<Copy16Regular />} onClick={() => setItems((l) => [...l.slice(0, n + 1), { ...i, id: crypto.randomUUID() }, ...l.slice(n + 1)])} /></Tooltip>
-                    <Tooltip content="Quitar" relationship="label"><Button size="small" appearance="subtle" icon={<Delete16Regular />} onClick={() => setItems((l) => (l.length > 1 ? l.filter((x) => x.id !== i.id) : [newItem()]))} /></Tooltip>
-                  </div>
+                  <Text className={mergeClasses(s.right, s.calc)} title={total > 0 ? `${marginPct(profit, total)} del importe` : undefined} style={profit < 0 ? { color: tokens.colorPaletteRedForeground1 } : undefined}>{m(profit)}</Text>
+                  <Menu>
+                    <MenuTrigger disableButtonEnhancement><Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label={`Acciones del ítem ${n + 1}`} /></MenuTrigger>
+                    <MenuPopover><MenuList>
+                      <MenuItem icon={<Copy16Regular />} onClick={() => setItems((l) => [...l.slice(0, n + 1), { ...i, id: crypto.randomUUID() }, ...l.slice(n + 1)])}>Duplicar</MenuItem>
+                      <MenuItem icon={<ArrowUp16Regular />} disabled={n === 0} onClick={() => move(n, -1)}>Subir</MenuItem>
+                      <MenuItem icon={<ArrowDown16Regular />} disabled={n === items.length - 1} onClick={() => move(n, 1)}>Bajar</MenuItem>
+                      <MenuItem icon={<Delete16Regular />} onClick={() => setItems((l) => (l.length > 1 ? l.filter((x) => x.id !== i.id) : [{ ...newItem(), supplier_id: i.supplier_id }]))}>Quitar</MenuItem>
+                    </MenuList></MenuPopover>
+                  </Menu>
                 </div>
               );
             })}
+          </div>
+          <div className={s.foot}>
+            <Button icon={<Add20Regular />} onClick={add}>Agregar ítem</Button>
+            <Text className={s.right}>{items.length} {items.length === 1 ? 'ítem' : 'ítems'} · Subtotal <b>{m(t.subtotal)}</b></Text>
           </div>
         </Section>
 
@@ -263,7 +281,7 @@ function Editor({ loaded, settings, suppliers: initialSuppliers, history, rate }
 
       {supplierFor && <SupplierDialog initial={{ name: supplierFor.name }} onClose={() => setSupplierFor(null)} onSaved={(x) => {
         setSuppliers((l) => [...l, x].sort((a, b) => a.name.localeCompare(b.name)));
-        patch(supplierFor.item, { supplier_id: x.id });
+        if (supplierFor.item) patch(supplierFor.item, { supplier_id: x.id }); else setAll(x.id);
         setSupplierFor(null);
       }} />}
       <ConfirmDialog open={!!leave} title="¿Salir sin guardar?" body="Se perderán los cambios de esta cotización." confirmLabel="Salir sin guardar" danger
@@ -316,19 +334,19 @@ function DescriptionInput({ value, history, focus, currency, onChange, onPick }:
 const NEW = '__nuevo__';
 const NONE = '__ninguno__';
 
-function SupplierPicker({ suppliers, value, onChange, onCreate }: { suppliers: Supplier[]; value: string | null; onChange: (id: string | null) => void; onCreate: (name: string) => void }) {
+function SupplierPicker({ label, suppliers, value, mixed, onChange, onCreate }: { label: string; suppliers: Supplier[]; value: string | null; mixed?: boolean; onChange: (id: string | null) => void; onCreate: (name: string) => void }) {
   const [q, setQ] = useState<string | null>(null);
   const name = suppliers.find((x) => x.id === value)?.name ?? '';
   const list = suppliers.filter((x) => x.active && fold(`${x.name} ${x.ruc ?? ''}`).includes(fold(q ?? '').trim())).slice(0, 50);
   return (
-    <Combobox aria-label="Proveedor" placeholder="Propio" value={q ?? name} title={name} selectedOptions={value ? [value] : []} onChange={(e) => setQ(e.target.value)} listbox={{ style: { minWidth: 280 } }}
+    <Combobox aria-label={label} placeholder={mixed ? 'Varios proveedores' : 'Sin proveedor'} value={q ?? name} title={name} selectedOptions={value ? [value] : []} onChange={(e) => setQ(e.target.value)} listbox={{ style: { minWidth: 280 } }}
       onOpenChange={(_, d) => { if (!d.open) setQ(null); }} onBlur={() => setQ(null)}
       onOptionSelect={(_, d) => {
         if (d.optionValue === NEW) onCreate((q ?? '').trim());
         else onChange(!d.optionValue || d.optionValue === NONE ? null : d.optionValue);
         setQ(null);
       }}>
-      {value && <Option value={NONE} text="">Sin proveedor</Option>}
+      {(value || mixed) && <Option value={NONE} text="">Sin proveedor</Option>}
       {list.map((x) => <Option key={x.id} value={x.id} text={x.name}>{x.name}</Option>)}
       <Option value={NEW} text={q ?? ''}>{q?.trim() ? `＋ Agregar «${q.trim()}»` : '＋ Agregar proveedor'}</Option>
     </Combobox>

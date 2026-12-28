@@ -3,6 +3,7 @@ import {
   Button, Caption1, Combobox, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, Text, Textarea, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, Delete16Regular, Save20Regular } from '@fluentui/react-icons';
+import { ClientPicker } from '../../components/ClientPicker';
 import { AsyncButton, ErrorBar, Loading, PageHeader, Section } from '../../components/common';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { DateInput } from '../../components/DateInput';
@@ -223,10 +224,7 @@ function Editor({ settings, loaded, services: initialServices, clientId, ref: or
               </Field>
             )}
             <Field label="Cliente" required>
-              <Dropdown disabled={isNote || selected.length > 0} placeholder="Elige un cliente" selectedOptions={[form.client_id]} value={form.client_id ? cat.clientName(form.client_id) : ''}
-                onOptionSelect={(_, d) => { if (d.optionValue !== form.client_id) { setForm((f) => ({ ...f, ...clientData(d.optionValue!) })); setServices([]); } }}>
-                {cat.clients.map((c) => <Option key={c.id} value={c.id}>{c.name}</Option>)}
-              </Dropdown>
+              <ClientPicker disabled={isNote || selected.length > 0} value={form.client_id} onChange={(id) => { if (id !== form.client_id) { setForm((f) => ({ ...f, ...clientData(id) })); setServices([]); } }} />
             </Field>
             {!isNote && (
               <Field label="Cotizaciones" className={s.span2} hint={form.client_id && client.data && !billable.length ? 'Este cliente no tiene cotizaciones aprobadas por facturar.' : 'Puedes elegir varias, o ninguna.'}>

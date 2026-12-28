@@ -4,6 +4,7 @@ import {
   TableHeader, TableHeaderCell, TableRow, Text, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, Dismiss20Regular, Search20Regular, Settings20Regular } from '@fluentui/react-icons';
+import { ClientPicker } from '../../components/ClientPicker';
 import { ErrorBar, PageHeader, Section, StatusBadge } from '../../components/common';
 import { DateInput } from '../../components/DateInput';
 import { Pager, usePageSize } from '../../components/Pager';
@@ -120,10 +121,7 @@ export function Facturas() {
             <Input contentBefore={<Search20Regular />} placeholder="Número, cliente, RUC, OC, cotización…" value={typed} onChange={(_, d) => setTyped(d.value)} style={{ width: 280 }} />
           </Field>
           <Field label="Cliente">
-            <Dropdown placeholder="Todos" selectedOptions={[clientId]} value={clientId ? cat.clientName(clientId) : ''} style={{ minWidth: 170 }} onOptionSelect={(_, d) => set(setClientId)(d.optionValue ?? '')}>
-              <Option value="">Todos</Option>
-              {cat.clients.map((c) => <Option key={c.id} value={c.id}>{c.name}</Option>)}
-            </Dropdown>
+            <ClientPicker all value={clientId} onChange={set(setClientId)} />
           </Field>
           <Field label="Tipo">
             <Dropdown placeholder="Todos" selectedOptions={[type]} value={type} style={{ minWidth: 140 }} onOptionSelect={(_, d) => set(setType)(d.optionValue ?? '')}>
