@@ -65,6 +65,10 @@ export function ServicioDetalle({ id }: { id: string }) {
   const seeQuote = can('cotizaciones.consultar');
   const quote = useAsync(async () => quoteId && seeQuote
     ? (await supabase.from('quotes').select('id, code').eq('id', quoteId).maybeSingle()).data : null, [quoteId, seeQuote]);
+  const seeInvoices = can('facturas.consultar');
+  const invoices = useAsync(async () => seeInvoices
+    ? ((await supabase.from('invoice_services').select('invoices(id, doc_type, code, status)').eq('service_id', id)).data ?? []).map((x: any) => x.invoices).filter((x: any) => x && x.status !== 'Anulada') as { id: string; doc_type: string; code: string | null }[]
+    : [], [id, seeInvoices]);
 
   if (loading && !data) return <Loading />;
   if (!data) return <ErrorBar error={error ?? 'Servicio no encontrado o sin permiso para verlo.'} />;
@@ -173,6 +177,11 @@ export function ServicioDetalle({ id }: { id: string }) {
                 <KV label="Técnicos de apoyo" value={svc.support_tech_ids.map((u) => cat.userName(u)).join(', ')} />
                 <KV label="Contacto de tienda" value={svc.site_contact} />
                 {quote.data && <KV label="Cotización" value={<Link onClick={() => navigate(`/cotizaciones/${quote.data!.id}`)}>{quote.data.code}</Link>} />}
+                {seeInvoices && (!!invoices.data?.length || can('facturas.gestionar')) && (
+                  <KV label="Facturas" value={invoices.data?.length
+                    ? <>{invoices.data.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link onClick={() => navigate(`/facturas/${x.id}`)}>{x.doc_type} {x.code ?? '(borrador)'}</Link></span>)}</>
+                    : <Link onClick={() => navigate(`/facturas/nueva?servicio=${id}`)}>Facturar</Link>} />
+                )}
               </div>
               <div style={{ marginTop: 12 }}><KV label="Descripción del trabajo" value={svc.description} /></div>
             </Section>

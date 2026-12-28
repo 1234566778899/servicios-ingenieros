@@ -57,3 +57,7 @@ export function siteAddress(site?: { address: string | null; district?: string |
   }
   return parts.filter(Boolean).join(', ');
 }
+
+const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+/** «2026-12» → «dic 26» */
+export const monthLabel = (m: string) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(2, 4)}`;

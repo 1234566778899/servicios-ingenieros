@@ -5,7 +5,7 @@ import {
 } from '@fluentui/react-components';
 import {
   Add20Regular, ArrowDownload20Regular, ArrowUndo20Regular, Checkmark20Regular, Copy20Regular, Dismiss20Regular, Edit20Regular, MoreHorizontal20Regular,
-  Prohibited20Regular, Send20Regular,
+  Prohibited20Regular, Receipt20Regular, Send20Regular,
 } from '@fluentui/react-icons';
 import { AsyncButton, ErrorBar, Loading, PageHeader, Section, StatusBadge } from '../../components/common';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -18,7 +18,8 @@ import { useNotify } from '../../lib/toast';
 import { friendlyError } from '../../lib/errors';
 import { fmtDate, fmtDateTime, siteAddress } from '../../lib/format';
 import { duplicateQuote, lineTotal, loadQuote, loadSettings, loadSuppliers, marginPct, money, setQuoteStatus, shownStatus } from '../../lib/quotes';
-import type { QuoteStatus, Service } from '../../lib/types';
+import { loadQuoteBilling, shownInvoiceStatus } from '../../lib/invoices';
+import type { Invoice, QuoteStatus, Service } from '../../lib/types';
 
 const useStyles = makeStyles({
   grid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: '16px', alignItems: 'start', '@media (max-width: 1200px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
@@ -49,15 +50,18 @@ export function CotizacionDetalle({ id }: { id: string }) {
   const [tab, setTab] = useState('resumen');
   const [action, setAction] = useState<QuoteStatus | null>(null);
   const [note, setNote] = useState('');
+  const seeInvoices = can('facturas.consultar');
 
   const { data, error, reload } = useAsync(async () => {
-    const [q, settings, suppliers, services, log] = await Promise.all([
+    const [q, settings, suppliers, services, log, invoices, billing] = await Promise.all([
       loadQuote(id), loadSettings(), loadSuppliers(),
       supabase.from('services').select('id, code, site_id, execution_date, status, reports(number, version)').eq('quote_id', id).order('code').then((r) => must(r) as unknown as LinkedService[]),
       supabase.from('activity_log').select('*').eq('quote_id', id).order('created_at', { ascending: false }).limit(100).then((r) => must(r) as any[]),
+      seeInvoices ? supabase.from('invoices').select('*').eq('quote_id', id).order('created_at').then((r) => must(r) as Invoice[]) : [],
+      seeInvoices ? loadQuoteBilling(id) : null,
     ]);
-    return { ...q, settings, suppliers, services, log };
-  }, [id]);
+    return { ...q, settings, suppliers, services, log, invoices, billing };
+  }, [id, seeInvoices]);
 
   const siteRow = cat.allSites.find((x) => x.id === data?.quote.site_id);
   const site = siteRow ? cat.siteLabel(siteRow.id) : '';
@@ -93,11 +97,13 @@ export function CotizacionDetalle({ id }: { id: string }) {
   };
 
   if (!data) return error ? <ErrorBar error={error} /> : <Loading />;
-  const { quote: q, items, services } = data;
+  const { quote: q, items, services, invoices } = data;
+  const live = invoices.some((x) => x.status !== 'Anulada');
+  const toBill = data.billing ? Math.round((q.subtotal - data.billing.billed) * 100) / 100 : 0;
   const manage = can('cotizaciones.gestionar');
   const m = (n: number) => money(n, q.currency);
-  const reopen = ['Enviada', 'Rechazada'].includes(q.status) || (q.status === 'Aprobada' && !services.length);
-  const cancel = q.status !== 'Anulada' && !services.length;
+  const reopen = ['Enviada', 'Rechazada'].includes(q.status) || (q.status === 'Aprobada' && !services.length && !live);
+  const cancel = q.status !== 'Anulada' && !services.length && !live;
   const ask = (x: QuoteStatus) => { setNote(''); setAction(x); };
   const confirm = async () => {
     const next = action!;
@@ -125,6 +131,7 @@ export function CotizacionDetalle({ id }: { id: string }) {
             {manage && q.status === 'Borrador' && <Button appearance="primary" icon={<Send20Regular />} onClick={() => ask('Enviada')}>Marcar enviada</Button>}
             {manage && q.status === 'Enviada' && <Button icon={<Dismiss20Regular />} onClick={() => ask('Rechazada')}>Rechazada</Button>}
             {manage && q.status === 'Enviada' && <Button appearance="primary" icon={<Checkmark20Regular />} onClick={() => ask('Aprobada')}>Aprobada</Button>}
+            {q.status === 'Aprobada' && can('facturas.gestionar') && toBill > 0 && <Button icon={<Receipt20Regular />} onClick={() => navigate(`/facturas/nueva?cotizacion=${id}`)}>Facturar</Button>}
             {manage && q.status === 'Aprobada' && can('servicios.crear') && (
               <Button appearance="primary" icon={<Add20Regular />} onClick={() => navigate(`/servicios/nuevo?cotizacion=${id}`)}>{services.length ? 'Crear otro servicio' : 'Crear servicio'}</Button>
             )}
@@ -208,6 +215,24 @@ export function CotizacionDetalle({ id }: { id: string }) {
               )}
               {!services.length && <Caption1>{q.status === 'Aprobada' ? 'Aún no se creó ningún servicio desde esta cotización.' : 'Los servicios se crean cuando la cotización está aprobada.'}</Caption1>}
             </Section>
+            {seeInvoices && (
+              <Section title="Facturas" subtitle={q.status === 'Aprobada' ? `${m(toBill)} por facturar, sin IGV` : undefined}>
+                {invoices.length > 0 && (
+                  <Table size="small">
+                    <TableHeader><TableRow><TableHeaderCell>Comprobante</TableHeaderCell><TableHeaderCell>Emisión</TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Total</span></TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Saldo</span></TableHeaderCell><TableHeaderCell>Estado</TableHeaderCell></TableRow></TableHeader>
+                    <TableBody>
+                      {invoices.map((x) => (
+                        <TableRow key={x.id}>
+                          <TableCell><Link onClick={() => navigate(`/facturas/${x.id}`)}>{x.doc_type} {x.code ?? '(borrador)'}</Link></TableCell><TableCell>{fmtDate(x.issue_date)}</TableCell>
+                          <TableCell className={s.num}>{m(x.total)}</TableCell><TableCell className={s.num}>{x.status === 'Emitida' && x.doc_type !== 'Nota de crédito' ? m(x.balance) : '—'}</TableCell><TableCell><StatusBadge status={shownInvoiceStatus(x)} /></TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+                {!invoices.length && <Caption1>{q.status === 'Aprobada' ? 'Aún no se registró ninguna factura.' : 'Las facturas se registran cuando la cotización está aprobada.'}</Caption1>}
+              </Section>
+            )}
           </div>
           <div className={s.col}>
             <Section title="Total para el cliente">

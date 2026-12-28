@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Caption1, SearchBox, Spinner, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { DocumentText20Regular, Building20Regular, Location20Regular, Search20Regular, WrenchScrewdriver20Regular } from '@fluentui/react-icons';
+import { DocumentText20Regular, Receipt20Regular, Building20Regular, Location20Regular, Search20Regular, WrenchScrewdriver20Regular } from '@fluentui/react-icons';
 import { useAuth } from '../lib/auth';
 import { useCatalogs } from '../lib/catalogs';
 import { useRouter } from '../lib/router';
 import { supabase } from '../lib/supabase';
 import { fmtDate, fold } from '../lib/format';
 import { money, shownStatus } from '../lib/quotes';
-import type { Quote, Service } from '../lib/types';
+import { shownInvoiceStatus } from '../lib/invoices';
+import type { Invoice, Quote, Service } from '../lib/types';
 
 const useStyles = makeStyles({
   wrap: { position: 'relative', width: '360px', maxWidth: '40vw', '@media (max-width: 900px)': { flex: 1, width: 'auto', maxWidth: 'none', minWidth: 0 } },
@@ -82,7 +83,9 @@ export function GlobalSearch() {
     for (const w of ws) sq = sq.ilike('search_text', `%${w}%`);
     let qq = supabase.from('quotes').select('*').order('issue_date', { ascending: false }).order('number', { ascending: false }).limit(4);
     for (const w of ws) qq = qq.ilike('search_text', `%${w}%`);
-    const [svcRes, quoteRes] = await Promise.all([sq, can('cotizaciones.consultar') ? qq : { data: [] }]);
+    let iq = supabase.from('invoices').select('*').order('issue_date', { ascending: false }).order('created_at', { ascending: false }).limit(4);
+    for (const w of ws) iq = iq.ilike('search_text', `%${w}%`);
+    const [svcRes, quoteRes, invRes] = await Promise.all([sq, can('cotizaciones.consultar') ? qq : { data: [] }, can('facturas.consultar') ? iq : { data: [] }]);
     if (id !== run.current) return; // llegó una búsqueda más nueva
 
     const has = (t: string) => ws.every((w) => fold(t).includes(w));
@@ -97,6 +100,10 @@ export function GlobalSearch() {
       ...((quoteRes.data ?? []) as Quote[]).map((r) => ({
         key: `q${r.id}`, group: 'Cotizaciones', icon: <DocumentText20Regular />, title: `${r.code} · ${r.subject}`,
         sub: `${cat.clientName(r.client_id)} · ${money(r.total, r.currency)} · ${shownStatus(r)}`, to: `/cotizaciones/${r.id}`,
+      })),
+      ...((invRes.data ?? []) as Invoice[]).map((r) => ({
+        key: `i${r.id}`, group: 'Facturas', icon: <Receipt20Regular />, title: `${r.doc_type} ${r.code ?? '(borrador)'}`,
+        sub: `${cat.clientName(r.client_id)} · ${money(r.total, r.currency)} · ${shownInvoiceStatus(r)}`, to: `/facturas/${r.id}`,
       })),
       ...clients.map((c) => ({
         key: `c${c.id}`, group: 'Clientes', icon: <Building20Regular />, title: c.name, sub: 'Ver sus servicios',

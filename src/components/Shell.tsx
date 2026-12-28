@@ -8,7 +8,7 @@ import {
   Home20Regular, Home20Filled, WrenchScrewdriver20Regular, WrenchScrewdriver20Filled, Box20Regular, Box20Filled,
   History20Regular, History20Filled, People20Regular, People20Filled, ShieldKeyhole20Regular, ShieldKeyhole20Filled,
   BookTemplate20Regular, BookTemplate20Filled, SignOut20Regular, ChevronDown16Regular, bundleIcon, Navigation20Regular,
-  DocumentText20Regular, DocumentText20Filled,
+  DocumentText20Regular, DocumentText20Filled, Receipt20Regular, Receipt20Filled, DataBarVertical20Regular, DataBarVertical20Filled,
   WeatherSunny20Regular, WeatherMoon20Regular, DesktopMac20Regular, Checkmark20Regular,
 } from '@fluentui/react-icons';
 import logo from '../assets/logo.png';
@@ -25,6 +25,8 @@ const Home = bundleIcon(Home20Filled, Home20Regular);
 const Wrench = bundleIcon(WrenchScrewdriver20Filled, WrenchScrewdriver20Regular);
 const BoxI = bundleIcon(Box20Filled, Box20Regular);
 const Quote = bundleIcon(DocumentText20Filled, DocumentText20Regular);
+const Invoice = bundleIcon(Receipt20Filled, Receipt20Regular);
+const Chart = bundleIcon(DataBarVertical20Filled, DataBarVertical20Regular);
 const Hist = bundleIcon(History20Filled, History20Regular);
 const PeopleI = bundleIcon(People20Filled, People20Regular);
 const Shield = bundleIcon(ShieldKeyhole20Filled, ShieldKeyhole20Regular);
@@ -94,8 +96,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <NavItem value="/" icon={<Home />}>Inicio</NavItem>
           {can('cotizaciones.consultar') && <NavItem value="/cotizaciones" icon={<Quote />}>Cotizaciones</NavItem>}
           <NavItem value="/servicios" icon={<Wrench />}>Servicios</NavItem>
+          {can('facturas.consultar') && <NavItem value="/facturas" icon={<Invoice />}>Facturas</NavItem>}
           <NavItem value="/equipos" icon={<BoxI />}>Equipos</NavItem>
           <NavItem value="/historial" icon={<Hist />}>Historial de informes</NavItem>
+          {can('reportes.consultar') && <NavItem value="/reportes" icon={<Chart />}>Reportes</NavItem>}
           {adminItems.length > 0 && <NavSectionHeader>Administración</NavSectionHeader>}
           {adminItems.map((i) => (
             <NavItem key={i.value} value={i.value} icon={i.icon}>{i.label}</NavItem>

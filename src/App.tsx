@@ -25,6 +25,10 @@ const Cotizaciones = lazy(() => import('./pages/cotizaciones/Cotizaciones').then
 const CotizacionEditor = lazy(() => import('./pages/cotizaciones/CotizacionEditor').then((m) => ({ default: m.CotizacionEditor })));
 const CotizacionDetalle = lazy(() => import('./pages/cotizaciones/CotizacionDetalle').then((m) => ({ default: m.CotizacionDetalle })));
 const Proveedores = lazy(() => import('./pages/cotizaciones/Proveedores').then((m) => ({ default: m.Proveedores })));
+const Facturas = lazy(() => import('./pages/facturas/Facturas').then((m) => ({ default: m.Facturas })));
+const FacturaEditor = lazy(() => import('./pages/facturas/FacturaEditor').then((m) => ({ default: m.FacturaEditor })));
+const FacturaDetalle = lazy(() => import('./pages/facturas/FacturaDetalle').then((m) => ({ default: m.FacturaDetalle })));
+const Reportes = lazy(() => import('./pages/reportes/Reportes').then((m) => ({ default: m.Reportes })));
 const Catalogos = lazy(() => import('./pages/Catalogos').then((m) => ({ default: m.Catalogos })));
 
 // Tras publicar una versión nueva, los archivos de la anterior ya no existen: recargar para tomar la nueva
@@ -60,6 +64,15 @@ function Routes() {
     if ((m = match('/cotizaciones/:id', path))) return <CotizacionDetalle key={m.id} id={m.id} />;
     return <Cotizaciones key={path} />;
   }
+  if (path.startsWith('/facturas')) {
+    if (!can('facturas.consultar')) return <NoPermitido accion="Consultar facturas" />;
+    // key: cada origen (cotización o servicio) empieza un formulario nuevo
+    if (match('/facturas/nueva', path)) return can('facturas.gestionar') ? <FacturaEditor key={path} /> : <NoPermitido accion="Crear factura" />;
+    if ((m = match('/facturas/:id/editar', path))) return can('facturas.gestionar') ? <FacturaEditor key={m.id} id={m.id} /> : <NoPermitido accion="Editar factura" />;
+    if ((m = match('/facturas/:id', path))) return <FacturaDetalle key={m.id} id={m.id} />;
+    return <Facturas key={path} />;
+  }
+  if (match('/reportes', path)) return can('reportes.consultar') ? <Reportes /> : <NoPermitido accion="Consultar reportes" />;
   if (match('/equipos', path)) return <Equipos />;
   if ((m = match('/equipos/:code', path))) return <EquipoFicha key={m.code} code={m.code} />;
   if (match('/historial', path)) return <Historial />;

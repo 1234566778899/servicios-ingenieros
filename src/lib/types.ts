@@ -126,6 +126,24 @@ export interface QuoteSettings {
   bank_accounts: string | null; payment_terms: string | null; delivery_time: string | null; warranty: string | null; notes: string | null; valid_days: number;
 }
 
+export type InvoiceType = 'Factura' | 'Boleta' | 'Nota de crédito';
+export type InvoiceStatus = 'Borrador' | 'Emitida' | 'Anulada';
+export interface Invoice {
+  id: string; doc_type: InvoiceType; series: string | null; number: number | null; code: string | null; status: InvoiceStatus; status_note: string | null;
+  issue_date: string; due_date: string; client_id: string; quote_id: string | null; ref_invoice_id: string | null; note_reason: string | null;
+  client_name: string; client_doc: string | null; client_address: string | null; client_email: string | null; client_order: string | null;
+  currency: 'PEN' | 'USD'; exchange_rate: number | null; igv_rate: number; payment_condition: 'Contado' | 'Crédito';
+  detraction_rate: number; detraction_code: string | null; notes: string | null; internal_notes: string | null;
+  subtotal: number; igv: number; total: number; paid: number; credited: number; balance: number;
+  provider: string; sunat_status: 'Enviando' | 'Pendiente' | 'Aceptada' | 'Rechazada' | null; sunat_message: string | null;
+  pdf_url: string | null; xml_url: string | null; cdr_url: string | null; pdf_path: string | null; xml_path: string | null;
+  version: number; created_by: string | null; created_at: string; updated_at: string;
+}
+export interface InvoiceItem { id: string; quote_item_id: string | null; description: string; unit: string; quantity: number; unit_price: number }
+export interface InvoicePayment { id: string; invoice_id: string; paid_on: string; amount: number; method: string; reference: string | null; created_by: string | null }
+/** provider 'manual': el comprobante se emite fuera de la app y aquí se registra su número */
+export interface BillingSettings { provider: 'manual' | 'nubefact'; invoice_series: string; receipt_series: string; credit_series: string; credit_days: number }
+
 export const STAGES: { id: Stage; label: string }[] = [
   { id: 'antes', label: 'Antes' },
   { id: 'durante', label: 'Durante' },
