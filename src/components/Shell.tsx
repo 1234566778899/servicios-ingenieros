@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import {
-  Avatar, Button, Caption1, mergeClasses, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger, NavDrawer,
+  Avatar, Badge, Button, Caption1, mergeClasses, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger, NavDrawer,
   NavDrawerBody, NavItem, NavSectionHeader, Text, makeStyles, tokens, MessageBar,
   MessageBarBody, MessageBarActions,
 } from '@fluentui/react-components';
@@ -8,6 +8,7 @@ import {
   Home20Regular, Home20Filled, WrenchScrewdriver20Regular, WrenchScrewdriver20Filled, Box20Regular, Box20Filled,
   History20Regular, History20Filled, People20Regular, People20Filled, ShieldKeyhole20Regular, ShieldKeyhole20Filled,
   BookTemplate20Regular, BookTemplate20Filled, SignOut20Regular, ChevronDown16Regular, bundleIcon, Navigation20Regular,
+  DocumentText20Regular, DocumentText20Filled,
   WeatherSunny20Regular, WeatherMoon20Regular, DesktopMac20Regular, Checkmark20Regular,
 } from '@fluentui/react-icons';
 import logo from '../assets/logo.png';
@@ -23,6 +24,7 @@ import { GlobalSearch } from './GlobalSearch';
 const Home = bundleIcon(Home20Filled, Home20Regular);
 const Wrench = bundleIcon(WrenchScrewdriver20Filled, WrenchScrewdriver20Regular);
 const BoxI = bundleIcon(Box20Filled, Box20Regular);
+const Quote = bundleIcon(DocumentText20Filled, DocumentText20Regular);
 const Hist = bundleIcon(History20Filled, History20Regular);
 const PeopleI = bundleIcon(People20Filled, People20Regular);
 const Shield = bundleIcon(ShieldKeyhole20Filled, ShieldKeyhole20Regular);
@@ -87,8 +89,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <div style={{ padding: '14px 12px 18px' }}>
             <img src={theme.dark ? logoWhite : logo} alt="Nórdico Ingenieros" style={{ width: '100%', maxWidth: 200, display: 'block' }} />
             <Caption1 style={{ color: tokens.colorNeutralForeground3, marginLeft: 4 }}>Informes técnicos</Caption1>
+            {import.meta.env.VITE_APP_ENV === 'desarrollo' && <Badge appearance="tint" color="warning" style={{ marginLeft: 8 }}>Desarrollo</Badge>}
           </div>
           <NavItem value="/" icon={<Home />}>Inicio</NavItem>
+          {can('cotizaciones.consultar') && <NavItem value="/cotizaciones" icon={<Quote />}>Cotizaciones</NavItem>}
           <NavItem value="/servicios" icon={<Wrench />}>Servicios</NavItem>
           <NavItem value="/equipos" icon={<BoxI />}>Equipos</NavItem>
           <NavItem value="/historial" icon={<Hist />}>Historial de informes</NavItem>

@@ -61,6 +61,10 @@ export function ServicioDetalle({ id }: { id: string }) {
     return { ...bundle, log: log ?? [] };
   }, [id]);
   const others = useServicePresence(id, false);
+  const quoteId = data?.service.quote_id;
+  const seeQuote = can('cotizaciones.consultar');
+  const quote = useAsync(async () => quoteId && seeQuote
+    ? (await supabase.from('quotes').select('id, code').eq('id', quoteId).maybeSingle()).data : null, [quoteId, seeQuote]);
 
   if (loading && !data) return <Loading />;
   if (!data) return <ErrorBar error={error ?? 'Servicio no encontrado o sin permiso para verlo.'} />;
@@ -168,6 +172,7 @@ export function ServicioDetalle({ id }: { id: string }) {
                 <KV label="Técnico responsable" value={cat.userName(svc.lead_tech_id)} />
                 <KV label="Técnicos de apoyo" value={svc.support_tech_ids.map((u) => cat.userName(u)).join(', ')} />
                 <KV label="Contacto de tienda" value={svc.site_contact} />
+                {quote.data && <KV label="Cotización" value={<Link onClick={() => navigate(`/cotizaciones/${quote.data!.id}`)}>{quote.data.code}</Link>} />}
               </div>
               <div style={{ marginTop: 12 }}><KV label="Descripción del trabajo" value={svc.description} /></div>
             </Section>
@@ -316,7 +321,7 @@ export function ServicioDetalle({ id }: { id: string }) {
               <Caption1>{fmtDateTime(a.created_at)}</Caption1>
             </div>
           ))}
-          {!data.log.some((a: any) => a.action === 'creó el servicio') && <div className={s.log}>
+          {!data.log.some((a: any) => a.action.startsWith('creó el servicio')) && <div className={s.log}>
             <Avatar size={24} name={cat.userName(svc.created_by)} />
             <Text size={200} style={{ flex: 1 }}><b>{cat.userName(svc.created_by)}</b> · creó el servicio</Text>
             <Caption1>{fmtDateTime(svc.created_at)}</Caption1>

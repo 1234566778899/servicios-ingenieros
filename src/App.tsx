@@ -21,6 +21,10 @@ const Historial = lazy(() => import('./pages/Historial').then((m) => ({ default:
 const Plantillas = lazy(() => import('./pages/Plantillas').then((m) => ({ default: m.Plantillas })));
 const Usuarios = lazy(() => import('./pages/Usuarios').then((m) => ({ default: m.Usuarios })));
 const Roles = lazy(() => import('./pages/Roles').then((m) => ({ default: m.Roles })));
+const Cotizaciones = lazy(() => import('./pages/cotizaciones/Cotizaciones').then((m) => ({ default: m.Cotizaciones })));
+const CotizacionEditor = lazy(() => import('./pages/cotizaciones/CotizacionEditor').then((m) => ({ default: m.CotizacionEditor })));
+const CotizacionDetalle = lazy(() => import('./pages/cotizaciones/CotizacionDetalle').then((m) => ({ default: m.CotizacionDetalle })));
+const Proveedores = lazy(() => import('./pages/cotizaciones/Proveedores').then((m) => ({ default: m.Proveedores })));
 const Catalogos = lazy(() => import('./pages/Catalogos').then((m) => ({ default: m.Catalogos })));
 
 // Tras publicar una versión nueva, los archivos de la anterior ya no existen: recargar para tomar la nueva
@@ -48,6 +52,14 @@ function Routes() {
   if (match('/servicios/nuevo', path)) return can('servicios.crear') ? <ServicioWizard key="wizard" /> : <NoPermitido accion="Crear servicio" />;
   if ((m = match('/servicios/:id/editar', path))) return <ServicioWizard key="wizard" serviceId={m.id} />;
   if ((m = match('/servicios/:id', path))) return <ServicioDetalle key={m.id} id={m.id} />;
+  if (path.startsWith('/cotizaciones')) {
+    if (!can('cotizaciones.consultar')) return <NoPermitido accion="Consultar cotizaciones" />;
+    if (match('/cotizaciones/proveedores', path)) return <Proveedores />;
+    if (match('/cotizaciones/nueva', path)) return can('cotizaciones.gestionar') ? <CotizacionEditor key="nueva" /> : <NoPermitido accion="Crear cotización" />;
+    if ((m = match('/cotizaciones/:id/editar', path))) return can('cotizaciones.gestionar') ? <CotizacionEditor key={m.id} id={m.id} /> : <NoPermitido accion="Editar cotización" />;
+    if ((m = match('/cotizaciones/:id', path))) return <CotizacionDetalle key={m.id} id={m.id} />;
+    return <Cotizaciones key={path} />;
+  }
   if (match('/equipos', path)) return <Equipos />;
   if ((m = match('/equipos/:code', path))) return <EquipoFicha key={m.code} code={m.code} />;
   if (match('/historial', path)) return <Historial />;

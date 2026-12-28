@@ -548,7 +548,7 @@ function ClientsSites({ admin }: { admin: boolean }) {
   const saveClient = async () => {
     const ruc = client!.ruc?.trim() || null;
     if (ruc && !/^[0-9]{11}$/.test(ruc)) return notify('El RUC debe tener 11 dígitos', 'warning');
-    const payload = { name: client!.name!.trim(), business_name: client!.business_name?.trim() || null, ruc };
+    const payload = { name: client!.name!.trim(), business_name: client!.business_name?.trim() || null, ruc, address: client!.address?.trim() || null };
     // Un cliente eliminado (desactivado) con el mismo nombre se reactiva en lugar de chocar con el nombre único
     const id = client!.id ?? cat.allClients.find((c) => !c.active && c.name === payload.name)?.id;
     const { data, error } = id
@@ -669,6 +669,9 @@ function ClientsSites({ admin }: { admin: boolean }) {
                   </Field>
                   <Field label="RUC">
                     <Input inputMode="numeric" maxLength={11} value={client.ruc ?? ''} onChange={(_, d) => setClient({ ...client, ruc: d.value.replace(/\D/g, '') })} />
+                  </Field>
+                  <Field label="Dirección fiscal" className={s.span2} hint="Sale en las cotizaciones.">
+                    <Input value={client.address ?? ''} onChange={(_, d) => setClient({ ...client, address: d.value })} />
                   </Field>
                 </div>
               </DialogContent>

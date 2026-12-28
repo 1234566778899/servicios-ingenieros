@@ -11,6 +11,7 @@ const UNIQUE: Record<string, string> = {
   findings_catalog_code_key: 'Ya existe un hallazgo con ese código.',
   site_equipment_site_id_code_key: 'Ya existe un equipo con ese código en esta sede.',
   profiles_dni_key: 'Ya existe un usuario con ese DNI.',
+  suppliers_name_key: 'Ya existe un proveedor con ese nombre.',
   concepts_unique: 'Ese texto ya está guardado.',
   checklist_templates_equipment_type_id_version_key: 'Otra persona acaba de publicar una versión de este checklist. Recarga la página e inténtalo de nuevo.',
   checklist_results_service_equipment_id_template_item_id_key: 'Esa respuesta del checklist ya se guardó desde otra ventana. Recarga la página.',
@@ -21,6 +22,9 @@ const UNIQUE: Record<string, string> = {
 /** Restricciones CHECK (código 23514) */
 const CHECK: Record<string, string> = {
   clients_ruc_check: 'El RUC debe tener 11 dígitos.',
+  suppliers_ruc_check: 'El RUC debe tener 11 dígitos.',
+  quotes_rate_check: 'El tipo de cambio debe ser mayor que cero.',
+  quote_items_quantity_check: 'La cantidad de cada ítem debe ser mayor que cero.',
   profiles_dni_check: 'El DNI debe tener 8 dígitos.',
   concepts_text_check: 'El texto no puede estar vacío.',
   photos_position_check: 'La posición de la foto no es válida.',

@@ -16,7 +16,7 @@ import { addInventoryToService, loadSiteInventory, logActivity, rememberConcepts
 import { coverTitle, memoria, equipmentSummary, noDashes, swapSite, DEFAULT_PREV_DETAILS } from '../../lib/texts';
 import { fmtDateTime, fold, siteAddress, today } from '../../lib/format';
 import { useNotify } from '../../lib/toast';
-import type { Service, Site } from '../../lib/types';
+import type { Quote, QuoteItem, Service, Site } from '../../lib/types';
 import type { SaveHandler, StepProps } from './ServicioWizard';
 import { friendlyError } from '../../lib/errors';
 
@@ -57,9 +57,11 @@ const LABELS: Record<keyof Form, string> = {
 const norm = (v: unknown) => (v === '' ? null : v ?? null);
 const same = (a: unknown, b: unknown) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 
-export function StepDatos({ bundle, reload, readOnly, goTo, registerSave, withEquipment, onNextCode }: {
+export function StepDatos({ bundle, reload, readOnly, goTo, registerSave, withEquipment, onNextCode, quote }: {
   bundle: ServiceBundle | null; reload: () => Promise<void>; readOnly: boolean; goTo: StepProps['goTo'];
   registerSave: (h: SaveHandler | null) => void; withEquipment: boolean; onNextCode?: (code: string) => void;
+  /** Cotización aprobada de la que nace el servicio nuevo */
+  quote?: { quote: Quote; items: QuoteItem[] } | null;
 }) {
   const s = useStyles();
   const cat = useCatalogs();
@@ -77,8 +79,9 @@ export function StepDatos({ bundle, reload, readOnly, goTo, registerSave, withEq
     svc
       ? Object.fromEntries(FIELDS.map((k) => [k, svc[k]])) as Form
       : {
-          work_order: '', service_type: optionNames(cat.serviceTypes)[0] ?? '', client_id: '', site_id: '',
-          specialty: optionNames(cat.specialties)[0] ?? '',
+          work_order: quote?.quote.client_order ?? '', service_type: quote?.quote.service_type || (optionNames(cat.serviceTypes)[0] ?? ''),
+          client_id: quote?.quote.client_id ?? '', site_id: quote?.quote.site_id ?? '',
+          specialty: quote?.quote.specialty || (optionNames(cat.specialties)[0] ?? ''),
           execution_date: today(), lead_tech_id: profile!.id, support_tech_ids: [], site_contact: '',
           cover_title: '', description: '', prev_details: DEFAULT_PREV_DETAILS, report_template_id: null,
         },
@@ -223,9 +226,11 @@ export function StepDatos({ bundle, reload, readOnly, goTo, registerSave, withEq
     if (!validate(f)) return false;
     try {
       if (!current) {
-        const { data, error } = await supabase.from('services').insert(payload(f)).select('id, code').single();
+        const { data, error } = await supabase.from('services').insert({
+          ...payload(f), ...(quote ? { quote_id: quote.quote.id, work_items: quote.items.map((i) => i.description) } : {}),
+        }).select('id, code').single();
         if (error) throw new Error(error.message);
-        await logActivity(data.id, 'creó el servicio');
+        await logActivity(data.id, quote ? `creó el servicio desde la cotización ${quote.quote.code}` : 'creó el servicio');
         await rememberConcepts('detalle', '', f.prev_details);
         // Con equipos: se precargan los del inventario de la sede (luego se quitan los que no se atendieron)
         let loaded = 0;

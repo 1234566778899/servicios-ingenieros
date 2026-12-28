@@ -8,6 +8,8 @@ import { useAuth } from '../../lib/auth';
 import { useCatalogs } from '../../lib/catalogs';
 import { servicesUrl, useRouter } from '../../lib/router';
 import { loadServiceBundle, photoStagesDone, splitLines, usesEquipment, type ServiceBundle } from '../../lib/services';
+import { loadQuote } from '../../lib/quotes';
+import { useAsync } from '../../lib/useAsync';
 import { useServicePresence } from '../../lib/presence';
 import { StepDatos } from './StepDatos';
 import { StepEquipos } from './StepEquipos';
@@ -74,6 +76,11 @@ export function ServicioWizard({ serviceId }: { serviceId?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [saveHandler, setSaveHandler] = useState<SaveHandler | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // «Crear servicio» desde una cotización aprobada (/servicios/nuevo?cotizacion=…): los datos salen de ella
+  const quoteId = serviceId ? null : qs.get('cotizacion');
+  const fromQuote = useAsync(async () => (quoteId ? loadQuote(quoteId) : null), [quoteId]);
+  const quoteReady = !quoteId || fromQuote.data?.quote.id === quoteId;
 
   const reload = useCallback(async () => {
     if (!serviceId) return;
@@ -237,11 +244,17 @@ export function ServicioWizard({ serviceId }: { serviceId?: string }) {
       </div>
       {pending && <ProgressBar thickness="medium" style={{ marginTop: -12, marginBottom: 12 }} aria-label="Cargando paso" />}
       {error && <ErrorBar error={error} />}
+      {quoteId && <ErrorBar error={fromQuote.error} />}
+      {quoteId && fromQuote.data && quoteReady && (
+        <MessageBar intent="info" style={{ marginBottom: 12 }}>
+          <MessageBarBody>Datos tomados de la cotización {fromQuote.data.quote.code}. Sus ítems pasan a «Trabajos realizados».</MessageBarBody>
+        </MessageBar>
+      )}
       {/* Los Datos esperan también a los catálogos: al recargar la página la sede, el cliente y los textos automáticos
           se calculan al abrir el paso y, sin la lista de sedes, la tienda salía como «—» */}
-      {((serviceId && !bundle) || (step === 'datos' && cat.loading)) && !error && <Loading />}
-      {(!serviceId || bundle) && step === 'datos' && !cat.loading && (
-        <StepDatos bundle={bundle} reload={reload} readOnly={readOnly} goTo={goTo} registerSave={register} withEquipment={withEquipment} onNextCode={setNextCode} />
+      {((serviceId && !bundle) || (step === 'datos' && (cat.loading || (!quoteReady && !fromQuote.error)))) && !error && <Loading />}
+      {(!serviceId || bundle) && step === 'datos' && !cat.loading && quoteReady && (
+        <StepDatos key={quoteId ?? 'servicio'} quote={quoteId ? fromQuote.data : null} bundle={bundle} reload={reload} readOnly={readOnly} goTo={goTo} registerSave={register} withEquipment={withEquipment} onNextCode={setNextCode} />
       )}
       {bundle && step === 'equipos' && <StepEquipos bundle={bundle} reload={reload} patch={patch} readOnly={readOnly} goTo={goTo} />}
       {bundle && step === 'checklist' && <StepChecklist bundle={bundle} reload={reload} patch={patch} readOnly={readOnly} goTo={goTo} />}

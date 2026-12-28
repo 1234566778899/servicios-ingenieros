@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Caption1, SearchBox, Spinner, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { Building20Regular, Location20Regular, Search20Regular, WrenchScrewdriver20Regular } from '@fluentui/react-icons';
+import { DocumentText20Regular, Building20Regular, Location20Regular, Search20Regular, WrenchScrewdriver20Regular } from '@fluentui/react-icons';
+import { useAuth } from '../lib/auth';
 import { useCatalogs } from '../lib/catalogs';
 import { useRouter } from '../lib/router';
 import { supabase } from '../lib/supabase';
 import { fmtDate, fold } from '../lib/format';
-import type { Service } from '../lib/types';
+import { money, shownStatus } from '../lib/quotes';
+import type { Quote, Service } from '../lib/types';
 
 const useStyles = makeStyles({
   wrap: { position: 'relative', width: '360px', maxWidth: '40vw', '@media (max-width: 900px)': { flex: 1, width: 'auto', maxWidth: 'none', minWidth: 0 } },
@@ -42,6 +44,7 @@ const words = (q: string) => fold(q).replace(/[%_\\,()*]/g, ' ').split(/\s+/).fi
 export function GlobalSearch() {
   const s = useStyles();
   const cat = useCatalogs();
+  const { can } = useAuth();
   const { path, navigate } = useRouter();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
@@ -77,7 +80,9 @@ export function GlobalSearch() {
     let sq = supabase.from('services').select('id, code, client_id, site_id, service_type, execution_date')
       .order('execution_date', { ascending: false }).order('code', { ascending: false }).limit(MAX);
     for (const w of ws) sq = sq.ilike('search_text', `%${w}%`);
-    const svcRes = await sq;
+    let qq = supabase.from('quotes').select('*').order('issue_date', { ascending: false }).order('number', { ascending: false }).limit(4);
+    for (const w of ws) qq = qq.ilike('search_text', `%${w}%`);
+    const [svcRes, quoteRes] = await Promise.all([sq, can('cotizaciones.consultar') ? qq : { data: [] }]);
     if (id !== run.current) return; // llegó una búsqueda más nueva
 
     const has = (t: string) => ws.every((w) => fold(t).includes(w));
@@ -88,6 +93,10 @@ export function GlobalSearch() {
       ...((svcRes.data ?? []) as Pick<Service, 'id' | 'code' | 'client_id' | 'site_id' | 'service_type' | 'execution_date'>[]).map((r) => ({
         key: `s${r.id}`, group: 'Servicios', icon: <WrenchScrewdriver20Regular />, title: `${r.code} · ${cat.siteLabel(r.site_id)}`,
         sub: `${cat.clientName(r.client_id)} · ${r.service_type} · ${fmtDate(r.execution_date)}`, to: `/servicios/${r.id}`,
+      })),
+      ...((quoteRes.data ?? []) as Quote[]).map((r) => ({
+        key: `q${r.id}`, group: 'Cotizaciones', icon: <DocumentText20Regular />, title: `${r.code} · ${r.subject}`,
+        sub: `${cat.clientName(r.client_id)} · ${money(r.total, r.currency)} · ${shownStatus(r)}`, to: `/cotizaciones/${r.id}`,
       })),
       ...clients.map((c) => ({
         key: `c${c.id}`, group: 'Clientes', icon: <Building20Regular />, title: c.name, sub: 'Ver sus servicios',

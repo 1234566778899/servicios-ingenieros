@@ -19,7 +19,7 @@ export interface Profile {
 }
 
 /** Cliente = marca (UPN, BBVA…); la razón social y el RUC son de quien contrata el servicio. */
-export interface Client { id: string; name: string; business_name: string | null; ruc: string | null; active: boolean }
+export interface Client { id: string; name: string; business_name: string | null; ruc: string | null; address: string | null; active: boolean }
 export interface Site {
   id: string; client_id: string; name: string; short_name: string | null;
   address: string | null; equipment_prefix: string | null; contact_name: string | null;
@@ -43,6 +43,8 @@ export interface Service {
   cover_title: string | null; description: string | null; prev_details: string[]; work_items: string[];
   report_template_id: string | null; status: ServiceStatus;
   conclusions: string | null; observations: string | null; recommendations: string | null; version: number;
+  /** Cotización aprobada de la que nació el servicio */
+  quote_id: string | null;
   created_by: string | null; updated_by: string | null; created_at: string; updated_at: string;
 }
 
@@ -97,6 +99,31 @@ export interface Report {
   id: string; number: string; service_id: string; template_id: string | null; version: number;
   issue_date: string; docx_path: string | null; pdf_path: string | null; docx_size: number | null;
   pdf_size: number | null; file_base_name: string | null; generated_by: string | null; generated_at: string;
+}
+
+export type QuoteStatus = 'Borrador' | 'Enviada' | 'Aprobada' | 'Rechazada' | 'Anulada';
+export interface Quote {
+  id: string; series: string; number: number; code: string; revision: number; status: QuoteStatus; status_note: string | null;
+  issue_date: string; valid_until: string | null; client_id: string; site_id: string | null;
+  /** Copia de los datos fiscales al cotizar */
+  client_name: string; client_ruc: string | null; client_address: string | null; contact_name: string | null;
+  subject: string; service_type: string | null; specialty: string | null;
+  currency: 'PEN' | 'USD'; exchange_rate: number | null; igv_rate: number;
+  payment_terms: string | null; delivery_time: string | null; warranty: string | null; notes: string | null; internal_notes: string | null;
+  client_order: string | null;
+  subtotal: number; igv: number; total: number; cost_total: number; commission_total: number; profit: number;
+  sent_at: string | null; decided_at: string | null; version: number;
+  created_by: string | null; updated_by: string | null; created_at: string; updated_at: string;
+}
+/** Precios y costos sin IGV, en la moneda de la cotización */
+export interface QuoteItem {
+  id: string; quote_id?: string; position?: number; description: string; supplier_id: string | null; unit: string;
+  quantity: number; unit_price: number; unit_cost: number; commission: number;
+}
+export interface Supplier { id: string; name: string; ruc: string | null; contact_name: string | null; phone: string | null; email: string | null; active: boolean }
+export interface QuoteSettings {
+  company_name: string; company_ruc: string | null; company_address: string | null; company_phone: string | null; company_email: string | null;
+  bank_accounts: string | null; payment_terms: string | null; delivery_time: string | null; warranty: string | null; notes: string | null; valid_days: number;
 }
 
 export const STAGES: { id: Stage; label: string }[] = [
