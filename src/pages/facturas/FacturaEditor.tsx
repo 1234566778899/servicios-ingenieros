@@ -14,9 +14,9 @@ import { useAsync } from '../../lib/useAsync';
 import { useNotify } from '../../lib/toast';
 import { friendlyError } from '../../lib/errors';
 import { fmtDate, fold, isoDate, today } from '../../lib/format';
-import { CURRENCIES, lineTotal, loadQuote, money, quoteTotals } from '../../lib/quotes';
-import { loadBillingSettings, loadInvoice, loadQuoteBilling } from '../../lib/invoices';
-import type { BillingSettings, Invoice, InvoiceItem, Quote, QuoteItem, Service } from '../../lib/types';
+import { CURRENCIES, lineTotal, money, quoteTotals } from '../../lib/quotes';
+import { loadBillable, loadBillingSettings, loadInvoice } from '../../lib/invoices';
+import type { BillableQuote, BillingSettings, Invoice, InvoiceItem, Service } from '../../lib/types';
 
 const useStyles = makeStyles({
   form: {
@@ -32,6 +32,7 @@ const useStyles = makeStyles({
     '& .fui-Input': { minWidth: 0, width: '100%' }, '& input': { minWidth: 0, width: '100%' },
   },
   head: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, marginBottom: '4px' },
+  quote: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '8px 12px', marginBottom: '8px', borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground2 },
   right: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
   calc: { paddingTop: '6px' },
   desc: { width: '100%', minHeight: '32px', '& textarea': { minHeight: '30px', fieldSizing: 'content' } as any },
@@ -42,12 +43,20 @@ const useStyles = makeStyles({
 const FORM_KEYS = ['doc_type', 'issue_date', 'due_date', 'client_id', 'client_name', 'client_doc', 'client_address', 'client_email', 'client_order', 'currency', 'exchange_rate', 'igv_rate',
   'payment_condition', 'detraction_rate', 'detraction_code', 'note_reason', 'notes', 'internal_notes'] as const;
 type Form = Pick<Invoice, (typeof FORM_KEYS)[number]>;
-type Svc = Pick<Service, 'id' | 'code' | 'site_id' | 'execution_date'>;
-interface Source { quote: Quote; items: QuoteItem[]; left: number; billed: Record<string, number> }
+type Svc = Pick<Service, 'id' | 'code' | 'site_id' | 'execution_date' | 'quote_id'>;
 
-const newItem = (): InvoiceItem => ({ id: crypto.randomUUID(), quote_item_id: null, description: '', unit: 'UND', quantity: 1, unit_price: 0 });
+const newItem = (): InvoiceItem => ({ id: crypto.randomUUID(), quote_id: null, quote_item_id: null, description: '', unit: 'UND', quantity: 1, unit_price: 0 });
 const addDays = (iso: string, days: number) => { const [y, m, d] = iso.split('-').map(Number); return isoDate(new Date(y, m - 1, d + days)); };
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const sum = (l: InvoiceItem[]) => l.reduce((a, i) => a + Math.round(lineTotal(i.quantity, i.unit_price) * 100), 0) / 100;
+const isBlank = (i: InvoiceItem) => !i.description.trim() && !i.unit_price;
+
+/** Líneas con lo que falta facturar de una cotización */
+function pending(q: BillableQuote): InvoiceItem[] {
+  const rest = q.items.filter((i) => i.quantity > 0).map((i) => ({ id: crypto.randomUUID(), quote_id: q.id, quote_item_id: i.id, description: i.description, unit: i.unit, quantity: r3(i.quantity), unit_price: i.unit_price }));
+  // Con un adelanto ya facturado, los ítems suman más de lo que queda: se propone el saldo en una línea
+  return !rest.length || sum(rest) > q.left + 0.001 ? [{ ...newItem(), quote_id: q.id, unit: 'GLB', description: `Saldo de ${q.code} ${q.subject}`, unit_price: q.left }] : rest;
+}
 
 export function FacturaEditor({ id }: { id?: string }) {
   const cat = useCatalogs();
@@ -57,23 +66,24 @@ export function FacturaEditor({ id }: { id?: string }) {
   const serviceParam = params.get('servicio');
   const { data, error } = useAsync(async () => {
     const [settings, loaded] = await Promise.all([loadBillingSettings(), id ? loadInvoice(id) : null]);
-    let quoteId = loaded ? loaded.invoice.quote_id : quoteParam;
-    let services = loaded?.services ?? [];
+    let start = quoteParam;
     let clientId = loaded?.invoice.client_id ?? '';
+    let services = loaded?.services ?? [];
     if (!loaded && serviceParam) {
       const svc = must(await supabase.from('services').select('id, client_id, quote_id').eq('id', serviceParam).single()) as { id: string; client_id: string; quote_id: string | null };
-      clientId = svc.client_id; services = [svc.id]; quoteId = svc.quote_id;
-    }
-    let source: Source | null = null;
-    if (quoteId) {
-      const [q, b] = await Promise.all([loadQuote(quoteId), loadQuoteBilling(quoteId, id)]);
-      source = { ...q, left: Math.round((q.quote.subtotal - b.billed) * 100) / 100, billed: b.items };
-      if (!loaded && !services.length) {
-        services = (must(await supabase.from('services').select('id').eq('quote_id', quoteId)) as { id: string }[]).map((x) => x.id);
-      }
+      clientId = svc.client_id; services = [svc.id]; start = svc.quote_id;
+    } else if (!loaded && quoteParam) {
+      clientId = (must(await supabase.from('quotes').select('client_id').eq('id', quoteParam).single()) as { client_id: string }).client_id;
     }
     const ref = loaded?.invoice.ref_invoice_id ? must(await supabase.from('invoices').select('*').eq('id', loaded.invoice.ref_invoice_id).single()) as Invoice : null;
-    return { settings, loaded, source, services, clientId, ref };
+    const client = clientId ? await loadClient(clientId, id) : null;
+    // Una nota de crédito solo puede devolver saldo a las cotizaciones del comprobante que corrige
+    let noteQuotes: { id: string; code: string }[] = [];
+    if (ref) {
+      const ids = [...new Set((must(await supabase.from('invoice_items').select('quote_id').eq('invoice_id', ref.id).not('quote_id', 'is', null)) as { quote_id: string }[]).map((x) => x.quote_id))];
+      if (ids.length) noteQuotes = (await supabase.from('quotes').select('id, code').in('id', ids).order('number')).data ?? [];
+    }
+    return { settings, loaded, services, clientId, ref, client, noteQuotes, start };
   }, [id, quoteParam, serviceParam]);
   if (!data || cat.loading) return error ? <ErrorBar error={error} /> : <Loading />;
   const inv = data.loaded?.invoice;
@@ -84,24 +94,33 @@ export function FacturaEditor({ id }: { id?: string }) {
       </MessageBarBody></MessageBar>
     );
   }
-  if (!inv && data.source && (data.source.quote.status !== 'Aprobada' || data.source.left <= 0)) {
+  const first = data.client?.quotes.find((x) => x.id === data.start);
+  if (quoteParam && !inv && !first) {
     return (
       <MessageBar intent="warning"><MessageBarBody>
-        {data.source.quote.code} {data.source.quote.status !== 'Aprobada' ? 'no está aprobada' : 'ya está facturada por completo'}. <Button size="small" onClick={() => navigate(`/cotizaciones/${data.source!.quote.id}`)}>Ver cotización</Button>
+        La cotización no está aprobada o ya se facturó por completo. <Button size="small" onClick={() => navigate(`/cotizaciones/${quoteParam}`)}>Ver cotización</Button>
       </MessageBarBody></MessageBar>
     );
   }
-  return <Editor {...data} />;
+  return <Editor {...data} first={first} />;
 }
 
-function Editor({ settings, loaded, source, services: initialServices, clientId, ref: original }: {
-  settings: BillingSettings; loaded: Awaited<ReturnType<typeof loadInvoice>> | null; source: Source | null; services: string[]; clientId: string; ref: Invoice | null;
+async function loadClient(id: string, invoice?: string) {
+  const [quotes, services] = await Promise.all([
+    loadBillable(id, invoice),
+    supabase.from('services').select('id, code, site_id, execution_date, quote_id').eq('client_id', id).order('execution_date', { ascending: false }).order('code', { ascending: false }).limit(300).then((r) => must(r) as Svc[]),
+  ]);
+  return { quotes, services };
+}
+
+function Editor({ settings, loaded, services: initialServices, clientId, ref: original, client: initialClient, noteQuotes, first }: {
+  settings: BillingSettings; loaded: Awaited<ReturnType<typeof loadInvoice>> | null; services: string[]; clientId: string; ref: Invoice | null;
+  client: Awaited<ReturnType<typeof loadClient>> | null; noteQuotes: { id: string; code: string }[]; first?: BillableQuote;
 }) {
   const s = useStyles();
   const cat = useCatalogs();
   const notify = useNotify();
   const { navigate, blocker } = useRouter();
-  const q = source?.quote;
   const clientData = (id: string) => {
     const c = cat.allClients.find((x) => x.id === id);
     return { client_id: id, client_name: c?.business_name || c?.name || '', client_doc: c?.ruc ?? null, client_address: c?.address ?? null };
@@ -110,27 +129,17 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
     ? Object.fromEntries(FORM_KEYS.map((k) => [k, loaded.invoice[k]])) as Form
     : {
         doc_type: 'Factura', issue_date: today(), due_date: addDays(today(), settings.credit_days), payment_condition: 'Crédito',
-        ...(q ? { client_id: q.client_id, client_name: q.client_name, client_doc: q.client_ruc, client_address: q.client_address } : clientData(clientId)),
-        client_email: null, client_order: q?.client_order ?? null, currency: q?.currency ?? 'PEN', exchange_rate: q?.exchange_rate ?? null, igv_rate: q?.igv_rate ?? 18,
+        ...clientData(clientId), ...(first ? { client_name: first.client_name, client_doc: first.client_doc, client_address: first.client_address } : {}),
+        client_email: null, client_order: first?.client_order ?? null, currency: first?.currency ?? 'PEN', exchange_rate: first?.exchange_rate ?? null, igv_rate: first?.igv_rate ?? 18,
         detraction_rate: 0, detraction_code: null, note_reason: null, notes: null, internal_notes: null,
       });
-  const [items, setItems] = useState<InvoiceItem[]>(() => {
-    if (loaded?.items.length) return loaded.items;
-    // Lo que falta facturar de cada ítem de la cotización
-    const rest = source?.items.map((i) => ({ id: crypto.randomUUID(), quote_item_id: i.id, description: i.description, unit: i.unit, quantity: r3(i.quantity - (source.billed[i.id] ?? 0)), unit_price: i.unit_price })).filter((i) => i.quantity > 0) ?? [];
-    // Con un adelanto ya facturado, los ítems suman más de lo que queda: se propone el saldo en una línea
-    if (source && rest.reduce((n, i) => n + lineTotal(i.quantity, i.unit_price), 0) > source.left + 0.001) {
-      return [{ ...newItem(), unit: 'GLB', description: `Saldo de ${source.quote.code} ${source.quote.subject}`, unit_price: source.left }];
-    }
-    return rest.length ? rest : [newItem()];
-  });
-  const [services, setServices] = useState(initialServices);
-  const [percent, setPercent] = useState(50);
+  const [items, setItems] = useState<InvoiceItem[]>(() => (loaded?.items.length ? loaded.items : first ? pending(first) : [newItem()]));
+  const [services, setServices] = useState(() => (first && !initialServices.length ? initialClient!.services.filter((x) => x.quote_id === first.id).map((x) => x.id) : initialServices));
+  const [percent, setPercent] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [leave, setLeave] = useState<(() => void) | null>(null);
 
   const isNote = !!original;
-  const fixed = isNote || !!q; // cliente y moneda vienen del origen
   const snapshot = JSON.stringify([form, items, services]);
   const initial = useRef(snapshot);
   const dirty = snapshot !== initial.current;
@@ -139,26 +148,42 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
   const patch = (id: string, p: Partial<InvoiceItem>) => setItems((l) => l.map((i) => (i.id === id ? { ...i, ...p } : i)));
-  const client = useAsync(async () => {
-    if (!form.client_id) return { services: [] as Svc[], quotes: [] as Pick<Quote, 'id' | 'code' | 'subject'>[] };
-    const [sv, qs] = await Promise.all([
-      supabase.from('services').select('id, code, site_id, execution_date').eq('client_id', form.client_id).order('execution_date', { ascending: false }).order('code', { ascending: false }).limit(300).then((r) => must(r) as Svc[]),
-      fixed ? [] : supabase.from('quotes').select('id, code, subject').eq('client_id', form.client_id).eq('status', 'Aprobada').order('number', { ascending: false }).limit(50).then((r) => (r.data ?? []) as Pick<Quote, 'id' | 'code' | 'subject'>[]),
-    ]);
-    return { services: sv, quotes: qs };
-  }, [form.client_id, fixed]);
+  const client = useAsync(async () => (form.client_id === clientId ? initialClient : form.client_id ? loadClient(form.client_id, loaded?.invoice.id) : null), [form.client_id]);
+  // Las cotizaciones elegidas son las de las líneas: quitar todas sus líneas la quita
+  const billable = client.data?.quotes ?? [];
+  const selected = isNote ? [] : [...new Set(items.flatMap((i) => i.quote_id ?? []))];
+  const codes: { id: string; code: string }[] = isNote ? noteQuotes : billable.filter((x) => selected.includes(x.id));
+  const toggle = (ids: string[]) => {
+    const added = billable.filter((x) => ids.includes(x.id) && !selected.includes(x.id));
+    const removed = selected.filter((x) => !ids.includes(x));
+    const rows = [...items.filter((i) => !isBlank(i) && !(i.quote_id && removed.includes(i.quote_id))), ...added.flatMap(pending)];
+    setItems(rows.length ? rows : [newItem()]);
+    const linked = (l: string[]) => (client.data?.services ?? []).filter((x) => x.quote_id && l.includes(x.quote_id)).map((x) => x.id);
+    const gone = linked(removed);
+    setServices((l) => [...new Set([...l.filter((x) => !gone.includes(x)), ...linked(added.map((x) => x.id))])]);
+    if (added.length) {
+      const orders = [form.client_order, ...added.map((x) => x.client_order)].flatMap((x) => (x ? x.split(',').map((o) => o.trim()) : [])).filter(Boolean);
+      const a = added[0];
+      setForm((f) => ({ ...f, client_order: [...new Set(orders)].join(', ') || null, ...(selected.length ? {} : { currency: a.currency, exchange_rate: a.exchange_rate ?? f.exchange_rate, igv_rate: a.igv_rate }) }));
+    }
+  };
 
   const t = quoteTotals(items.map((i) => ({ ...i, unit_cost: 0, commission: 0 })), form.igv_rate);
   const m = (n: number) => money(n, form.currency);
-  const limit = original ? Math.round((original.total - original.credited) * 100) / 100 : source ? source.left : null;
-  const over = limit != null && (original ? t.total : t.subtotal) > limit;
+  const limit = original ? Math.round((original.total - original.credited) * 100) / 100 : null;
+  const over = limit != null && t.total > limit;
   const detraction = Math.round(t.total * form.detraction_rate) / 100;
 
-  // Adelanto: una sola línea por el % de la cotización
-  const advance = () => setItems([{ ...newItem(), unit: 'GLB', description: `Adelanto del ${percent} % · ${q!.code} ${q!.subject}`, unit_price: Math.round(q!.subtotal * percent) / 100 }]);
+  // Adelanto: una sola línea por el % de la cotización, en el lugar de las suyas
+  const advance = (q: BillableQuote) => {
+    const pct = percent[q.id] ?? 50;
+    const at = items.findIndex((i) => i.quote_id === q.id);
+    const line = { ...newItem(), quote_id: q.id, unit: 'GLB', description: `Adelanto del ${pct} % · ${q.code} ${q.subject}`, unit_price: Math.round(q.subtotal * pct) / 100 };
+    setItems([...items.slice(0, at), line, ...items.slice(at).filter((i) => i.quote_id !== q.id)]);
+  };
 
   const save = async () => {
-    const rows = items.filter((i) => i.description.trim() || i.unit_price);
+    const rows = items.filter((i) => !isBlank(i));
     const missing = [!form.client_id && 'Cliente', !form.issue_date && 'Fecha de emisión', !form.due_date && 'Vencimiento', isNote && !form.note_reason?.trim() && 'Motivo'].filter(Boolean);
     if (missing.length) return setError(`Completa los campos obligatorios: ${missing.join(', ')}.`);
     if (!rows.length) return setError('Agrega al menos un ítem.');
@@ -168,7 +193,7 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
     setError(null);
     try {
       const v = must(await supabase.rpc('save_invoice', {
-        p_id: loaded?.invoice.id ?? null, p_version: loaded?.invoice.version ?? null, p_data: { ...form, quote_id: q?.id ?? null }, p_items: rows, p_services: services,
+        p_id: loaded?.invoice.id ?? null, p_version: loaded?.invoice.version ?? null, p_data: form, p_items: rows, p_services: services,
       })) as Invoice;
       notify('Borrador guardado');
       blocker.current = null;
@@ -181,12 +206,12 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
   const text = (k: 'client_name' | 'client_address' | 'client_email' | 'client_order' | 'note_reason', label: string, cls?: string, required?: boolean) => (
     <Field label={label} className={cls} required={required}><Input value={form[k] ?? ''} onChange={(_, d) => set(k, d.value)} /></Field>
   );
-  const back = loaded ? `/facturas/${loaded.invoice.id}` : q ? `/cotizaciones/${q.id}` : '/facturas';
+  const back = loaded ? `/facturas/${loaded.invoice.id}` : first ? `/cotizaciones/${first.id}` : '/facturas';
 
   return (
     <>
       <PageHeader crumbs={[{ label: 'Inicio', to: '/' }, { label: 'Facturas', to: '/facturas' }, { label: loaded ? 'Editar' : 'Nueva' }]}
-        title={isNote ? `Nota de crédito de ${original.code}` : loaded ? `Editar ${form.doc_type.toLowerCase()}` : q ? `Facturar ${q.code}` : 'Nueva factura'}
+        title={isNote ? `Nota de crédito de ${original.code}` : loaded ? `Editar ${form.doc_type.toLowerCase()}` : 'Nueva factura'}
         actions={<><Button onClick={() => navigate(back)}>Cancelar</Button><AsyncButton appearance="primary" icon={<Save20Regular />} onClick={save}>Guardar borrador</AsyncButton></>} />
       <ErrorBar error={error} />
       <div className={s.col}>
@@ -198,11 +223,16 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
               </Field>
             )}
             <Field label="Cliente" required>
-              <Dropdown disabled={fixed} placeholder="Elige un cliente" selectedOptions={[form.client_id]} value={form.client_id ? cat.clientName(form.client_id) : ''}
+              <Dropdown disabled={isNote || selected.length > 0} placeholder="Elige un cliente" selectedOptions={[form.client_id]} value={form.client_id ? cat.clientName(form.client_id) : ''}
                 onOptionSelect={(_, d) => { if (d.optionValue !== form.client_id) { setForm((f) => ({ ...f, ...clientData(d.optionValue!) })); setServices([]); } }}>
                 {cat.clients.map((c) => <Option key={c.id} value={c.id}>{c.name}</Option>)}
               </Dropdown>
             </Field>
+            {!isNote && (
+              <Field label="Cotizaciones" className={s.span2} hint={form.client_id && client.data && !billable.length ? 'Este cliente no tiene cotizaciones aprobadas por facturar.' : 'Puedes elegir varias, o ninguna.'}>
+                <QuotesPicker list={billable} value={selected} disabled={!billable.length} onChange={toggle} />
+              </Field>
+            )}
             {text('client_name', 'Razón social')}
             <Field label={form.doc_type === 'Boleta' ? 'DNI o RUC' : 'RUC'}><Input maxLength={11} value={form.client_doc ?? ''} onChange={(_, d) => set('client_doc', d.value.replace(/\D/g, ''))} /></Field>
             {text('client_address', 'Dirección fiscal', s.span2)}{text('client_order', 'Orden de compra o servicio')}{text('client_email', 'Correo para el comprobante')}
@@ -217,7 +247,7 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
                 </Field>
                 <Field label="Vencimiento" required><DateInput disabled={form.payment_condition === 'Contado'} value={form.due_date} onChange={(v) => set('due_date', v)} /></Field>
                 <Field label="Moneda">
-                  <Dropdown disabled={fixed} selectedOptions={[form.currency]} value={CURRENCIES.find((c) => c.id === form.currency)!.label} onOptionSelect={(_, d) => set('currency', d.optionValue as Form['currency'])}>
+                  <Dropdown disabled={selected.length > 0} selectedOptions={[form.currency]} value={CURRENCIES.find((c) => c.id === form.currency)!.label} onOptionSelect={(_, d) => set('currency', d.optionValue as Form['currency'])}>
                     {CURRENCIES.map((c) => <Option key={c.id} value={c.id}>{c.label}</Option>)}
                   </Dropdown>
                 </Field>
@@ -225,31 +255,39 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
                 <Field label="Detracción (%)" hint="0 si no aplica"><NumInput value={form.detraction_rate} onChange={(v) => set('detraction_rate', Math.min(100, v))} /></Field>
               </>
             )}
-            {!fixed && !loaded && !!client.data?.quotes.length && (
-              <Field label="Facturar una cotización" className={s.span2} hint="Trae sus ítems pendientes de facturar.">
-                <Dropdown placeholder="Sin cotización" selectedOptions={[]} onOptionSelect={(_, d) => navigate(`/facturas/nueva?cotizacion=${d.optionValue}`)}>
-                  {client.data.quotes.map((x) => <Option key={x.id} value={x.id} text={x.code}>{`${x.code} · ${x.subject}`}</Option>)}
-                </Dropdown>
-              </Field>
-            )}
             {!isNote && <Field label="Servicios que cubre" className={s.span2}><ServicesPicker list={client.data?.services ?? []} value={services} disabled={!form.client_id} onChange={setServices} /></Field>}
           </div>
         </Section>
 
         <Section title="Ítems" subtitle="Precios sin IGV" actions={<Button icon={<Add20Regular />} onClick={() => setItems((l) => [...l, newItem()])}>Agregar ítem</Button>}>
-          {q && !isNote && (
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-              <Caption1>{m(limit!)} por facturar de {m(q.subtotal)} cotizados. Puedes cambiar las cantidades, o facturar un adelanto del</Caption1>
-              <div style={{ width: 72 }}><NumInput label="Porcentaje de adelanto" value={percent} decimals={0} onChange={(v) => setPercent(Math.min(100, v))} /></div>
-              <Caption1>%</Caption1><Button size="small" disabled={!percent} onClick={advance}>Usar adelanto</Button>
-            </div>
-          )}
+          {!isNote && billable.filter((x) => selected.includes(x.id)).map((x) => {
+            const here = sum(items.filter((i) => i.quote_id === x.id));
+            return (
+              <div key={x.id} className={s.quote}>
+                <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                  <Text block weight="semibold">{x.code} · {x.subject}</Text>
+                  <Caption1 style={{ color: here > x.left ? tokens.colorPaletteRedForeground1 : tokens.colorNeutralForeground3 }}>{here > x.left ? 'Supera lo que falta facturar: ' : ''}{m(here)} de {m(x.left)} por facturar</Caption1>
+                </div>
+                <div style={{ width: 64 }}><NumInput label={`Porcentaje de adelanto de ${x.code}`} value={percent[x.id] ?? 50} decimals={0} onChange={(v) => setPercent((p) => ({ ...p, [x.id]: Math.min(100, v) }))} /></div>
+                <Caption1>%</Caption1><Button size="small" disabled={(percent[x.id] ?? 50) <= 0} onClick={() => advance(x)}>Usar adelanto</Button>
+              </div>
+            );
+          })}
           <div className={s.scroll}>
             <div className={mergeClasses(s.row, s.head)}><span>N.º</span><span>Descripción</span><span>Und.</span>{['Cantidad', 'P. unitario', 'Importe'].map((h) => <span key={h} className={s.right}>{h}</span>)}<span /></div>
             {items.map((i, n) => (
               <div key={i.id} className={s.row}>
                 <span className={s.calc}>{n + 1}</span>
-                <Textarea className={s.desc} textarea={{ 'aria-label': 'Descripción' }} rows={1} resize="none" value={i.description} onChange={(_, d) => patch(i.id, { description: d.value })} />
+                <div>
+                  <Textarea className={s.desc} textarea={{ 'aria-label': 'Descripción' }} rows={1} resize="none" value={i.description} onChange={(_, d) => patch(i.id, { description: d.value })} />
+                  {(codes.length > 1 || (codes.length === 1 && i.quote_id !== codes[0].id)) && (
+                    <Dropdown size="small" appearance="underline" aria-label="Cotización de la línea" selectedOptions={[i.quote_id ?? '']} value={codes.find((c) => c.id === i.quote_id)?.code ?? 'Sin cotización'}
+                      onOptionSelect={(_, d) => patch(i.id, { quote_id: d.optionValue || null, quote_item_id: d.optionValue === i.quote_id ? i.quote_item_id : null })}>
+                      {codes.map((c) => <Option key={c.id} value={c.id}>{c.code}</Option>)}
+                      <Option value="">Sin cotización</Option>
+                    </Dropdown>
+                  )}
+                </div>
                 <Input aria-label="Unidad" value={i.unit} onChange={(_, d) => patch(i.id, { unit: d.value.toUpperCase() })} />
                 <NumInput label="Cantidad" value={i.quantity} decimals={3} onChange={(v) => patch(i.id, { quantity: v })} />
                 <NumInput label="Precio unitario" value={i.unit_price} onChange={(v) => patch(i.id, { unit_price: v })} />
@@ -272,7 +310,7 @@ function Editor({ settings, loaded, source, services: initialServices, clientId,
             <div className={s.sum}><Text>IGV ({form.igv_rate} %)</Text><Text>{m(t.igv)}</Text></div>
             <div className={s.sum}><Text weight="semibold" size={400}>Total</Text><Text weight="semibold" size={400}>{m(t.total)}</Text></div>
             {form.detraction_rate > 0 && <><div className={s.sum}><Text>Detracción</Text><Text>{m(detraction)}</Text></div><div className={s.sum}><Text>Neto a recibir</Text><Text>{m(t.total - detraction)}</Text></div></>}
-            {over && <MessageBar intent="warning" style={{ marginTop: 8 }}><MessageBarBody>{original ? `Supera lo que queda por acreditar (${m(limit!)}).` : `Supera lo que falta facturar (${m(limit!)} sin IGV).`}</MessageBarBody></MessageBar>}
+            {over && <MessageBar intent="warning" style={{ marginTop: 8 }}><MessageBarBody>Supera lo que queda por acreditar ({m(limit!)}).</MessageBarBody></MessageBar>}
           </Section>
         </div>
       </div>
@@ -293,6 +331,22 @@ function ServicesPicker({ list, value, onChange, disabled }: { list: Svc[]; valu
       onChange={(e) => setQ(e.target.value)} onOpenChange={(_, d) => setQ(d.open ? '' : null)} onBlur={() => setQ(null)} onOptionSelect={(_, d) => onChange(d.selectedOptions)}>
       {shown.map((x) => <Option key={x.id} value={x.id} text={x.code}>{label(x)}</Option>)}
       {!shown.length && <Option disabled value="" text="">Sin servicios</Option>}
+    </Combobox>
+  );
+}
+
+function QuotesPicker({ list, value, onChange, disabled }: { list: BillableQuote[]; value: string[]; onChange: (v: string[]) => void; disabled: boolean }) {
+  const [q, setQ] = useState<string | null>(null);
+  const label = (x: BillableQuote) => `${x.code} · ${x.subject} · ${money(x.left, x.currency)}`;
+  const words = fold(q ?? '').split(/\s+/).filter(Boolean);
+  // Todas las líneas de un comprobante van en la misma moneda
+  const currency = list.find((x) => value.includes(x.id))?.currency;
+  const shown = list.filter((x) => words.every((w) => fold(label(x)).includes(w))).slice(0, 60);
+  return (
+    <Combobox multiselect disabled={disabled} placeholder="Sin cotización" selectedOptions={value} value={q ?? list.filter((x) => value.includes(x.id)).map((x) => x.code).join(', ')}
+      onChange={(e) => setQ(e.target.value)} onOpenChange={(_, d) => setQ(d.open ? '' : null)} onBlur={() => setQ(null)} onOptionSelect={(_, d) => onChange(d.selectedOptions)}>
+      {shown.map((x) => <Option key={x.id} value={x.id} text={x.code} disabled={!!currency && x.currency !== currency}>{label(x)}</Option>)}
+      {!shown.length && <Option disabled value="" text="">Sin resultados</Option>}
     </Combobox>
   );
 }

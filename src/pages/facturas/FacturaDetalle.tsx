@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import {
-  Avatar, Button, Caption1, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Link, Menu, MenuItem, MenuList, MenuPopover,
+  Avatar, Button, Caption1, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Field, Input, Link, Switch, Menu, MenuItem, MenuList, MenuPopover,
   MenuTrigger, MessageBar, MessageBarBody, Option, Tab, TabList, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Textarea, makeStyles, tokens,
 } from '@fluentui/react-components';
 import {
@@ -19,7 +19,7 @@ import { useAsync } from '../../lib/useAsync';
 import { useNotify } from '../../lib/toast';
 import { fmtDate, fmtDateTime, today } from '../../lib/format';
 import { lineTotal, money } from '../../lib/quotes';
-import { PAYMENT_METHODS, attachInvoiceFile, invoiceFileUrl, loadBillingSettings, loadInvoice, loadPayments, providerAction, shownInvoiceStatus } from '../../lib/invoices';
+import { PAYMENT_METHODS, attachInvoiceFile, invoiceFileUrl, loadBillingSettings, loadInvoice, loadInvoiceNumbers, loadPayments, providerAction, shownInvoiceStatus, shownSunat } from '../../lib/invoices';
 import type { Invoice, InvoicePayment, Service } from '../../lib/types';
 
 const useStyles = makeStyles({
@@ -32,7 +32,7 @@ const useStyles = makeStyles({
   two: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '12px' },
 });
 
-type Dlg = 'emitir' | 'enviar' | 'cobro' | 'anular' | 'corregir' | 'eliminar' | 'nota';
+type Dlg = 'emitir' | 'enviar' | 'cobro' | 'anular' | 'corregir' | 'eliminar' | 'nota' | 'sunat';
 
 export function FacturaDetalle({ id }: { id: string }) {
   const s = useStyles();
@@ -47,17 +47,18 @@ export function FacturaDetalle({ id }: { id: string }) {
   const files = { pdf: useRef<HTMLInputElement>(null), xml: useRef<HTMLInputElement>(null) };
 
   const { data, error, reload } = useAsync(async () => {
-    const [v, payments, settings, notes, log] = await Promise.all([
-      loadInvoice(id), loadPayments(id), loadBillingSettings(),
+    const [v, payments, settings, numbers, notes, log] = await Promise.all([
+      loadInvoice(id), loadPayments(id), loadBillingSettings(), loadInvoiceNumbers(),
       supabase.from('invoices').select('*').eq('ref_invoice_id', id).order('created_at').then((r) => must(r) as Invoice[]),
       supabase.from('activity_log').select('*').eq('invoice_id', id).order('created_at', { ascending: false }).limit(100).then((r) => must(r) as any[]),
     ]);
-    const [quote, original, services] = await Promise.all([
-      v.invoice.quote_id ? supabase.from('quotes').select('id, code').eq('id', v.invoice.quote_id).maybeSingle().then((r) => r.data as { id: string; code: string } | null) : null,
+    const quoteIds = [...new Set(v.items.flatMap((i) => i.quote_id ?? []))];
+    const [quotes, original, services] = await Promise.all([
+      quoteIds.length ? supabase.from('quotes').select('id, code').in('id', quoteIds).order('number').then((r) => (r.data ?? []) as { id: string; code: string }[]) : [],
       v.invoice.ref_invoice_id ? supabase.from('invoices').select('id, code').eq('id', v.invoice.ref_invoice_id).maybeSingle().then((r) => r.data as { id: string; code: string } | null) : null,
       v.services.length ? supabase.from('services').select('id, code, site_id, execution_date, status').in('id', v.services).order('code').then((r) => must(r) as Pick<Service, 'id' | 'code' | 'site_id' | 'execution_date' | 'status'>[]) : [],
     ]);
-    return { ...v, payments, settings, notes, log, quote, original, linked: services };
+    return { ...v, payments, settings, numbers, notes, log, quotes, original, linked: services };
   }, [id]);
 
   if (!data) return error ? <ErrorBar error={error} /> : <Loading />;
@@ -70,6 +71,7 @@ export function FacturaDetalle({ id }: { id: string }) {
   const draft = v.status === 'Borrador';
   const issued = v.status === 'Emitida';
   const name = `${v.doc_type} ${v.code ?? '(borrador)'}`;
+  const next = v.number ? v.code! : `${data.numbers[v.doc_type].series}-${data.numbers[v.doc_type].last + 1}`;
   const detraction = Math.round(v.total * v.detraction_rate) / 100;
   const open = (d: Dlg) => { setNote(''); setDlg(d); };
   const done = async (msg: string) => { setDlg(null); notify(msg); await reload(); };
@@ -122,10 +124,10 @@ export function FacturaDetalle({ id }: { id: string }) {
   return (
     <>
       <PageHeader crumbs={[{ label: 'Inicio', to: '/' }, { label: 'Facturas', to: '/facturas' }, { label: v.code ?? 'Borrador' }]} title={name}
-        badges={<><StatusBadge status={shownInvoiceStatus(v)} />{v.sunat_status && <Caption1>SUNAT: {v.sunat_status.toLowerCase()}</Caption1>}</>}
+        badges={<><StatusBadge status={shownInvoiceStatus(v)} />{draft && <Caption1>Al emitir será {next}</Caption1>}</>}
         actions={manage && (
           <>
-            {(sending || (issued && v.sunat_status === 'Pendiente')) && <AsyncButton icon={<ArrowClockwise20Regular />} onClick={() => send('consultar')}>Consultar estado</AsyncButton>}
+            {(sending || (issued && v.sunat_status === 'Pendiente' && v.provider !== 'manual')) && <AsyncButton icon={<ArrowClockwise20Regular />} onClick={() => send('consultar')}>Consultar estado</AsyncButton>}
             {draft && !sending && <Button icon={<Edit20Regular />} onClick={() => navigate(`/facturas/${id}/editar`)}>Editar</Button>}
             {draft && !sending && (electronic
               ? <Button appearance="primary" icon={<Send20Regular />} onClick={() => open('enviar')}>Emitir</Button>
@@ -146,7 +148,7 @@ export function FacturaDetalle({ id }: { id: string }) {
         )} />
       <ErrorBar error={error} />
       {v.status_note && <MessageBar style={{ marginBottom: 12 }}><MessageBarBody>{v.status}: {v.status_note}</MessageBarBody></MessageBar>}
-      {v.sunat_message && v.sunat_status !== 'Aceptada' && <MessageBar intent={v.sunat_status === 'Rechazada' ? 'error' : 'info'} style={{ marginBottom: 12 }}><MessageBarBody>{v.sunat_message}</MessageBarBody></MessageBar>}
+      {v.sunat_status === 'Rechazada' && <MessageBar intent="error" style={{ marginBottom: 12 }}><MessageBarBody>SUNAT rechazó este comprobante{v.sunat_message ? `: ${v.sunat_message}` : '.'} {draft ? 'Corrígelo y vuelve a emitirlo.' : 'No tiene validez: anúlalo y emite otro.'}</MessageBarBody></MessageBar>}
       <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as string)} style={{ marginBottom: 16 }}><Tab value="resumen">Resumen</Tab><Tab value="historial">Historial</Tab></TabList>
 
       {tab === 'resumen' && (
@@ -160,7 +162,7 @@ export function FacturaDetalle({ id }: { id: string }) {
                   ? <><KV label="Corrige a">{data.original && <Link onClick={() => navigate(`/facturas/${data.original!.id}`)}>{data.original.code}</Link>}</KV><KV label="Motivo">{v.note_reason}</KV></>
                   : <><KV label="Vencimiento">{fmtDate(v.due_date)}</KV><KV label="Forma de pago">{v.payment_condition}</KV></>}
                 <KV label="Orden del cliente">{v.client_order}</KV>
-                <KV label="Cotización">{data.quote && <Link onClick={() => navigate(`/cotizaciones/${data.quote!.id}`)}>{data.quote.code}</Link>}</KV>
+                <KV label={data.quotes.length > 1 ? 'Cotizaciones' : 'Cotización'}>{data.quotes.length > 0 && data.quotes.map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link onClick={() => navigate(`/cotizaciones/${x.id}`)}>{x.code}</Link></span>)}</KV>
                 <KV label="Correo">{v.client_email}</KV>
               </div>
               {v.notes && <div style={{ marginTop: 12 }}><KV label="Observaciones">{v.notes}</KV></div>}
@@ -175,7 +177,7 @@ export function FacturaDetalle({ id }: { id: string }) {
                 <TableBody>
                   {items.map((i, n) => (
                     <TableRow key={i.id}>
-                      <TableCell>{n + 1}</TableCell><TableCell style={{ paddingTop: 6, paddingBottom: 6 }}><Text block style={{ whiteSpace: 'pre-wrap' }}>{i.description}</Text></TableCell>
+                      <TableCell>{n + 1}</TableCell><TableCell style={{ paddingTop: 6, paddingBottom: 6 }}><Text block style={{ whiteSpace: 'pre-wrap' }}>{i.description}</Text>{data.quotes.length > 1 && <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{data.quotes.find((x) => x.id === i.quote_id)?.code ?? 'Sin cotización'}</Caption1>}</TableCell>
                       <TableCell className={s.num}>{i.quantity} {i.unit}</TableCell><TableCell className={s.num}>{m(i.unit_price)}</TableCell><TableCell className={s.num}>{m(lineTotal(i.quantity, i.unit_price))}</TableCell>
                     </TableRow>
                   ))}
@@ -216,6 +218,14 @@ export function FacturaDetalle({ id }: { id: string }) {
             )}
           </div>
           <div className={s.col}>
+            <Section title="SUNAT">
+              <div className={s.sum} style={{ alignItems: 'center' }}>
+                <StatusBadge status={shownSunat(v)} />
+                {manage && !draft && v.provider === 'manual' && <Button size="small" onClick={() => open('sunat')}>Actualizar</Button>}
+              </div>
+              {v.sunat_message && <Caption1 block>{v.sunat_message}</Caption1>}
+              {!draft && !v.sunat_status && <Caption1 block style={{ color: tokens.colorNeutralForeground3 }}>Verifícalo en SUNAT y marca aquí el resultado.</Caption1>}
+            </Section>
             <Section title="Total">
               <Row label="Subtotal" value={m(v.subtotal)} /><Row label={`IGV (${v.igv_rate} %)`} value={m(v.igv)} /><Row label="Total" value={m(v.total)} strong />
               {v.currency === 'USD' && v.exchange_rate && <Row label={`En soles (T. C. ${v.exchange_rate})`} value={money(v.total * v.exchange_rate)} />}
@@ -241,10 +251,11 @@ export function FacturaDetalle({ id }: { id: string }) {
         </Section>
       )}
 
-      {dlg === 'emitir' && <IssueDialog v={v} series={isNote ? data.settings.credit_series : v.doc_type === 'Boleta' ? data.settings.receipt_series : data.settings.invoice_series} onClose={() => setDlg(null)} onDone={(c) => done(`${c} registrada`)} />}
+      {dlg === 'emitir' && <IssueDialog v={v} next={next} onClose={() => setDlg(null)} onDone={(c) => done(`${c} registrada`)} />}
+      {dlg === 'sunat' && <SunatDialog v={v} onClose={() => setDlg(null)} onDone={() => done('Estado de SUNAT actualizado')} />}
       {dlg === 'cobro' && <PaymentDialog v={v} detraction={detraction} payments={payments} onClose={() => setDlg(null)} onDone={() => done('Cobro registrado')} />}
-      <ConfirmDialog open={dlg === 'enviar'} title={`¿Emitir ${v.doc_type.toLowerCase()} a SUNAT?`} body={`${v.client_name}, por ${m(v.total)}. Un comprobante emitido ya no se puede editar.`} confirmLabel="Emitir" onCancel={() => setDlg(null)} onConfirm={() => send('emitir')} />
-      <ConfirmDialog open={dlg === 'corregir'} title="¿Corregir el registro?" body="Vuelve a borrador para cambiar el número o los datos. Úsalo solo si se anotó mal: no cambia nada en SUNAT." confirmLabel="Volver a borrador"
+      <ConfirmDialog open={dlg === 'enviar'} title={`¿Emitir ${v.doc_type.toLowerCase()} a SUNAT?`} body={`${next} para ${v.client_name}, por ${m(v.total)}. Un comprobante emitido ya no se puede editar.`} confirmLabel="Emitir" onCancel={() => setDlg(null)} onConfirm={() => send('emitir')} />
+      <ConfirmDialog open={dlg === 'corregir'} title="¿Corregir el registro?" body="Vuelve a borrador para cambiar los datos y conserva su número. Úsalo solo si se anotó mal: no cambia nada en SUNAT." confirmLabel="Volver a borrador"
         onCancel={() => setDlg(null)} onConfirm={() => setStatus('Borrador')} />
       <ConfirmDialog open={dlg === 'anular'} danger title={`¿Anular ${v.code}?`} confirmLabel="Anular" onCancel={() => setDlg(null)} onConfirm={() => setStatus('Anulada')}
         body={v.provider === 'manual' ? 'Se anula solo en la app: también debes anularla en SUNAT o en el sistema donde la emitiste.' : 'Se comunicará la anulación a SUNAT.'}>
@@ -262,10 +273,13 @@ export function FacturaDetalle({ id }: { id: string }) {
   );
 }
 
-function IssueDialog({ v, series, onClose, onDone }: { v: Invoice; series: string; onClose: () => void; onDone: (code: string) => void }) {
-  const [form, setForm] = useState({ series: v.series ?? series, number: v.number ? String(v.number) : '', date: v.issue_date });
+function IssueDialog({ v, next, onClose, onDone }: { v: Invoice; next: string; onClose: () => void; onDone: (code: string) => void }) {
+  const [other, setOther] = useState(false);
+  const [form, setForm] = useState({ series: next.split('-')[0], number: '', date: v.issue_date });
   const save = async () => {
-    const r = must(await supabase.rpc('issue_invoice', { p_id: v.id, p_version: v.version, p_series: form.series, p_number: Number(form.number), p_issue_date: form.date })) as Invoice;
+    const r = must(await supabase.rpc('issue_invoice', {
+      p_id: v.id, p_version: v.version, p_series: other ? form.series : null, p_number: other ? Number(form.number) : null, p_issue_date: form.date,
+    })) as Invoice;
     onDone(r.code!);
   };
   return (
@@ -273,14 +287,46 @@ function IssueDialog({ v, series, onClose, onDone }: { v: Invoice; series: strin
       <DialogSurface style={{ maxWidth: 480 }}><DialogBody>
         <DialogTitle>Registrar emisión</DialogTitle>
         <DialogContent>
-          Emite primero el comprobante en SUNAT o en tu sistema actual y anota aquí su número.
-          <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr 1fr', gap: 12, marginTop: 12 }}>
-            <Field label="Serie" required><Input maxLength={4} value={form.series} onChange={(_, d) => setForm((f) => ({ ...f, series: d.value.toUpperCase() }))} input={{ style: { minWidth: 0 } }} style={{ minWidth: 0 }} /></Field>
-            <Field label="Número" required><Input inputMode="numeric" maxLength={8} value={form.number} onChange={(_, d) => setForm((f) => ({ ...f, number: d.value.replace(/\D/g, '') }))} style={{ minWidth: 0 }} /></Field>
-            <Field label="Fecha de emisión" required><DateInput value={form.date} onChange={(date) => setForm((f) => ({ ...f, date }))} style={{ minWidth: 0 }} /></Field>
-          </div>
+          <Caption1 block style={{ color: tokens.colorNeutralForeground3 }}>Número asignado</Caption1>
+          <Text block size={600} weight="semibold">{other ? (form.number ? `${form.series}-${Number(form.number)}` : '—') : next}</Text>
+          <Text block style={{ margin: '8px 0 12px' }}>La app todavía no envía a SUNAT: emite el comprobante allí o en tu sistema actual.</Text>
+          <Field label="Fecha de emisión" required><DateInput value={form.date} onChange={(date) => setForm((f) => ({ ...f, date }))} /></Field>
+          <Switch label="Se emitió con otro número" checked={other} onChange={(_, d) => setOther(d.checked)} style={{ marginTop: 8 }} />
+          {other && (
+            <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: 12 }}>
+              <Field label="Serie" required><Input maxLength={4} value={form.series} onChange={(_, d) => setForm((f) => ({ ...f, series: d.value.toUpperCase() }))} input={{ style: { minWidth: 0 } }} style={{ minWidth: 0 }} /></Field>
+              <Field label="Número" required><Input inputMode="numeric" maxLength={8} value={form.number} onChange={(_, d) => setForm((f) => ({ ...f, number: d.value.replace(/\D/g, '') }))} style={{ minWidth: 0 }} /></Field>
+            </div>
+          )}
         </DialogContent>
-        <DialogActions><Button onClick={onClose}>Cancelar</Button><AsyncButton appearance="primary" disabled={form.series.length !== 4 || !Number(form.number) || !form.date} onClick={save}>Registrar</AsyncButton></DialogActions>
+        <DialogActions><Button onClick={onClose}>Cancelar</Button><AsyncButton appearance="primary" disabled={!form.date || (other && (form.series.length !== 4 || !Number(form.number)))} onClick={save}>Registrar</AsyncButton></DialogActions>
+      </DialogBody></DialogSurface>
+    </Dialog>
+  );
+}
+
+const UNCONFIRMED = 'Sin confirmar';
+function SunatDialog({ v, onClose, onDone }: { v: Invoice; onClose: () => void; onDone: () => void }) {
+  const [status, setStatus] = useState<string>(v.sunat_status ?? (v.status === 'Anulada' ? 'De baja' : 'Aceptada'));
+  const [message, setMessage] = useState(v.sunat_message ?? '');
+  const save = async () => {
+    must(await supabase.rpc('set_sunat_status', { p_id: v.id, p_version: v.version, p_status: status === UNCONFIRMED ? null : status, p_message: message || null }));
+    onDone();
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
+      <DialogSurface style={{ maxWidth: 440 }}><DialogBody>
+        <DialogTitle>Estado en SUNAT de {v.code}</DialogTitle>
+        <DialogContent>
+          Marca lo que verificaste en SUNAT. La app aún no lo consulta por su cuenta.
+          <Field label="Estado" style={{ marginTop: 12 }}>
+            <Dropdown selectedOptions={[status]} value={status} onOptionSelect={(_, d) => setStatus(d.optionValue!)}>
+              {['Aceptada', 'Pendiente', 'Rechazada', ...(v.status === 'Anulada' ? ['De baja'] : []), UNCONFIRMED].map((x) => <Option key={x}>{x}</Option>)}
+            </Dropdown>
+          </Field>
+          <Field label="Detalle (opcional)" style={{ marginTop: 12 }}><Input value={message} onChange={(_, d) => setMessage(d.value)} /></Field>
+        </DialogContent>
+        <DialogActions><Button onClick={onClose}>Cancelar</Button><AsyncButton appearance="primary" onClick={save}>Guardar</AsyncButton></DialogActions>
       </DialogBody></DialogSurface>
     </Dialog>
   );

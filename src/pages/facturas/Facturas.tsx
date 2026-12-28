@@ -14,7 +14,7 @@ import { must, supabase } from '../../lib/supabase';
 import { useAsync } from '../../lib/useAsync';
 import { fmtDate, fold, today } from '../../lib/format';
 import { money } from '../../lib/quotes';
-import { INVOICE_FILTERS, INVOICE_TYPES, shownInvoiceStatus } from '../../lib/invoices';
+import { INVOICE_FILTERS, INVOICE_TYPES, SUNAT_FILTERS, shownInvoiceStatus, shownSunat } from '../../lib/invoices';
 import type { Invoice } from '../../lib/types';
 import { BillingSettingsDialog } from './BillingSettingsDialog';
 
@@ -24,7 +24,7 @@ const useStyles = makeStyles({
   row: { cursor: 'pointer' },
   num: { textAlign: 'right', justifyContent: 'flex-end', fontVariantNumeric: 'tabular-nums' },
   ellipsis: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  table: { minWidth: '860px' },
+  table: { minWidth: '980px' },
 });
 
 export function Facturas() {
@@ -38,6 +38,7 @@ export function Facturas() {
   const [q, setQ] = useState(initial('q'));
   const [clientId, setClientId] = useState(() => initial('cliente'));
   const [status, setStatus] = useState(() => initial('estado'));
+  const [sunat, setSunat] = useState(() => initial('sunat'));
   const [type, setType] = useState(() => initial('tipo'));
   const [from, setFrom] = useState(() => initial('desde'));
   const [to, setTo] = useState(() => initial('hasta'));
@@ -58,12 +59,15 @@ export function Facturas() {
       else query = query.gt('balance', 0);
       if (status === 'Vencida') query = query.lt('due_date', today());
     }
+    if (sunat === 'No enviada') query = query.is('sunat_status', null).eq('status', 'Borrador');
+    else if (sunat === 'Sin confirmar') query = query.is('sunat_status', null).neq('status', 'Borrador');
+    else if (sunat) query = query.eq('sunat_status', sunat);
     if (from) query = query.gte('issue_date', from);
     if (to) query = query.lte('issue_date', to);
     for (const w of fold(q).replace(/[%_\\]/g, ' ').split(/\s+/).filter(Boolean)) query = query.ilike('search_text', `%${w}%`);
     const res = await query;
     return { rows: must(res) as Invoice[], total: res.count ?? 0 };
-  }, [q, clientId, status, type, from, to, page, size]);
+  }, [q, clientId, status, sunat, type, from, to, page, size]);
   const stats = useAsync(async () => must(await supabase.rpc('invoice_stats')) as Record<string, number>, []);
 
   useEffect(() => {
@@ -75,14 +79,14 @@ export function Facturas() {
   // Los filtros quedan en la dirección: al volver desde una factura se ve la misma página
   useEffect(() => {
     const p = new URLSearchParams();
-    for (const [k, v] of [['q', q], ['cliente', clientId], ['estado', status], ['tipo', type], ['desde', from], ['hasta', to], ['pagina', page ? String(page + 1) : '']]) if (v) p.set(k, v);
+    for (const [k, v] of [['q', q], ['cliente', clientId], ['estado', status], ['sunat', sunat], ['tipo', type], ['desde', from], ['hasta', to], ['pagina', page ? String(page + 1) : '']]) if (v) p.set(k, v);
     const url = `/facturas${p.size ? `?${p}` : ''}`;
     if (window.location.hash !== `#${url}`) history.replaceState(history.state, '', `#${url}`);
-  }, [q, clientId, status, type, from, to, page]);
+  }, [q, clientId, status, sunat, type, from, to, page]);
 
   const set = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(0); };
-  const filtered = !!(typed || clientId || status || type || from || to);
-  const clear = () => { setTyped(''); setQ(''); setClientId(''); setStatus(''); setType(''); setFrom(''); setTo(''); setPage(0); };
+  const filtered = !!(typed || clientId || status || sunat || type || from || to);
+  const clear = () => { setTyped(''); setQ(''); setClientId(''); setStatus(''); setSunat(''); setType(''); setFrom(''); setTo(''); setPage(0); };
   const st = stats.data;
   const kpis = [
     { label: 'Por cobrar', value: st && money(st.por_cobrar), note: `${st?.por_cobrar_n ?? 0} comprobantes` },
@@ -133,6 +137,12 @@ export function Facturas() {
               {INVOICE_FILTERS.map((x) => <Option key={x}>{x}</Option>)}
             </Dropdown>
           </Field>
+          <Field label="SUNAT">
+            <Dropdown placeholder="Todos" selectedOptions={[sunat]} value={sunat} style={{ minWidth: 140 }} onOptionSelect={(_, d) => set(setSunat)(d.optionValue ?? '')}>
+              <Option value="">Todos</Option>
+              {SUNAT_FILTERS.map((x) => <Option key={x}>{x}</Option>)}
+            </Dropdown>
+          </Field>
           <Field label="Desde"><DateInput value={from} onChange={set(setFrom)} placeholder="dd/mm/aaaa" style={{ width: 140 }} /></Field>
           <Field label="Hasta"><DateInput value={to} onChange={set(setTo)} placeholder="dd/mm/aaaa" style={{ width: 140 }} /></Field>
           {filtered && <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={clear}>Limpiar</Button>}
@@ -140,13 +150,14 @@ export function Facturas() {
         <Table size="small" className={s.table}>
           <TableHeader>
             <TableRow>
-              <TableHeaderCell style={{ width: 190 }}>Comprobante</TableHeaderCell>
+              <TableHeaderCell style={{ width: 150 }}>Comprobante</TableHeaderCell>
               <TableHeaderCell style={{ width: 95 }}>Emisión</TableHeaderCell>
               <TableHeaderCell>Cliente</TableHeaderCell>
               <TableHeaderCell style={{ width: 130 }}><span style={{ marginLeft: 'auto' }}>Total</span></TableHeaderCell>
               <TableHeaderCell style={{ width: 130 }}><span style={{ marginLeft: 'auto' }}>Saldo</span></TableHeaderCell>
               <TableHeaderCell style={{ width: 95 }}>Vence</TableHeaderCell>
               <TableHeaderCell style={{ width: 120 }}>Estado</TableHeaderCell>
+              <TableHeaderCell style={{ width: 120 }}>SUNAT</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -164,6 +175,7 @@ export function Facturas() {
                 <TableCell className={s.num}>{r.status === 'Emitida' && r.doc_type !== 'Nota de crédito' ? money(r.balance, r.currency) : '—'}</TableCell>
                 <TableCell>{r.doc_type === 'Nota de crédito' ? '—' : fmtDate(r.due_date)}</TableCell>
                 <TableCell><StatusBadge status={shownInvoiceStatus(r)} /></TableCell>
+                <TableCell><StatusBadge status={shownSunat(r)} /></TableCell>
               </TableRow>
             ))}
           </TableBody>

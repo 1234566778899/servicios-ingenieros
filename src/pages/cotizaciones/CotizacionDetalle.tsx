@@ -57,7 +57,7 @@ export function CotizacionDetalle({ id }: { id: string }) {
       loadQuote(id), loadSettings(), loadSuppliers(),
       supabase.from('services').select('id, code, site_id, execution_date, status, reports(number, version)').eq('quote_id', id).order('code').then((r) => must(r) as unknown as LinkedService[]),
       supabase.from('activity_log').select('*').eq('quote_id', id).order('created_at', { ascending: false }).limit(100).then((r) => must(r) as any[]),
-      seeInvoices ? supabase.from('invoices').select('*').eq('quote_id', id).order('created_at').then((r) => must(r) as Invoice[]) : [],
+      seeInvoices ? supabase.from('invoices').select('*, invoice_items!inner(quantity, unit_price)').eq('invoice_items.quote_id', id).order('created_at').then((r) => must(r) as (Invoice & { invoice_items: { quantity: number; unit_price: number }[] })[]) : [],
       seeInvoices ? loadQuoteBilling(id) : null,
     ]);
     return { ...q, settings, suppliers, services, log, invoices, billing };
@@ -219,12 +219,12 @@ export function CotizacionDetalle({ id }: { id: string }) {
               <Section title="Facturas" subtitle={q.status === 'Aprobada' ? `${m(toBill)} por facturar, sin IGV` : undefined}>
                 {invoices.length > 0 && (
                   <Table size="small">
-                    <TableHeader><TableRow><TableHeaderCell>Comprobante</TableHeaderCell><TableHeaderCell>Emisión</TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Total</span></TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Saldo</span></TableHeaderCell><TableHeaderCell>Estado</TableHeaderCell></TableRow></TableHeader>
+                    <TableHeader><TableRow><TableHeaderCell>Comprobante</TableHeaderCell><TableHeaderCell>Emisión</TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>De esta cotización</span></TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Total</span></TableHeaderCell><TableHeaderCell><span style={{ marginLeft: 'auto' }}>Saldo</span></TableHeaderCell><TableHeaderCell>Estado</TableHeaderCell></TableRow></TableHeader>
                     <TableBody>
                       {invoices.map((x) => (
                         <TableRow key={x.id}>
                           <TableCell><Link onClick={() => navigate(`/facturas/${x.id}`)}>{x.doc_type} {x.code ?? '(borrador)'}</Link></TableCell><TableCell>{fmtDate(x.issue_date)}</TableCell>
-                          <TableCell className={s.num}>{m(x.total)}</TableCell><TableCell className={s.num}>{x.status === 'Emitida' && x.doc_type !== 'Nota de crédito' ? m(x.balance) : '—'}</TableCell><TableCell><StatusBadge status={shownInvoiceStatus(x)} /></TableCell>
+                          <TableCell className={s.num}>{m(x.invoice_items.reduce((a, i) => a + lineTotal(i.quantity, i.unit_price), 0))}</TableCell><TableCell className={s.num}>{m(x.total)}</TableCell><TableCell className={s.num}>{x.status === 'Emitida' && x.doc_type !== 'Nota de crédito' ? m(x.balance) : '—'}</TableCell><TableCell><StatusBadge status={shownInvoiceStatus(x)} /></TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

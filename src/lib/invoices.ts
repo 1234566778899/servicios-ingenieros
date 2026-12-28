@@ -1,6 +1,6 @@
 import { fetchAll, must, supabase } from './supabase';
 import { today } from './format';
-import type { BillingSettings, Invoice, InvoiceItem, InvoicePayment, InvoiceType } from './types';
+import type { BillableQuote, BillingSettings, Invoice, InvoiceItem, InvoicePayment, InvoiceType } from './types';
 
 export const INVOICE_TYPES: InvoiceType[] = ['Factura', 'Boleta', 'Nota de crédito'];
 export const PAYMENT_METHODS = ['Transferencia', 'Depósito', 'Detracción', 'Retención', 'Cheque', 'Efectivo', 'Otro'];
@@ -14,15 +14,26 @@ export function shownInvoiceStatus(v: Pick<Invoice, 'status' | 'doc_type' | 'bal
   return v.paid > 0 ? 'Cobro parcial' : 'Por cobrar';
 }
 
+export const SUNAT_FILTERS = ['No enviada', 'Sin confirmar', 'Pendiente', 'Aceptada', 'Rechazada', 'De baja'] as const;
+/** Estado en SUNAT. «Sin confirmar»: registro manual que nadie verificó todavía */
+export const shownSunat = (v: Pick<Invoice, 'status' | 'sunat_status'>) => v.sunat_status ?? (v.status === 'Borrador' ? 'No enviada' : 'Sin confirmar');
+
+export type InvoiceNumbers = Record<InvoiceType, { series: string; last: number }>;
+/** Último número de la serie de cada tipo; el siguiente lo asigna la app al emitir */
+export const loadInvoiceNumbers = async () => must(await supabase.rpc('invoice_numbers')) as InvoiceNumbers;
+
 export const loadBillingSettings = async () => must(await supabase.from('billing_settings').select('*').single()) as BillingSettings;
-/** Facturado de la cotización sin IGV y cantidad por ítem; `except` deja fuera el comprobante que se edita */
-export const loadQuoteBilling = async (quote: string, except?: string) =>
-  must(await supabase.rpc('quote_billing', { p_quote: quote, p_except: except ?? null })) as { billed: number; items: Record<string, number> };
+/** Cotizaciones del cliente por facturar; `invoice` es el comprobante que se edita, que no cuenta como facturado */
+export const loadBillable = async (client: string, invoice?: string) =>
+  must(await supabase.rpc('billable_quotes', { p_client: client, p_invoice: invoice ?? null })) as BillableQuote[];
+/** Facturado de la cotización sin IGV y cantidad por ítem */
+export const loadQuoteBilling = async (quote: string) =>
+  must(await supabase.rpc('quote_billing', { p_quote: quote })) as { billed: number; items: Record<string, number> };
 
 export async function loadInvoice(id: string) {
   const [invoice, items, services] = await Promise.all([
     supabase.from('invoices').select('*').eq('id', id).single().then((r) => must(r) as Invoice),
-    fetchAll<InvoiceItem>((a, b) => supabase.from('invoice_items').select('id, quote_item_id, description, unit, quantity, unit_price').eq('invoice_id', id).order('position').order('id').range(a, b)),
+    fetchAll<InvoiceItem>((a, b) => supabase.from('invoice_items').select('id, quote_id, quote_item_id, description, unit, quantity, unit_price').eq('invoice_id', id).order('position').order('id').range(a, b)),
     supabase.from('invoice_services').select('service_id').eq('invoice_id', id).then((r) => (must(r) as { service_id: string }[]).map((x) => x.service_id)),
   ]);
   return { invoice, items, services };
