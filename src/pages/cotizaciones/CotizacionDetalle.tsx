@@ -1,13 +1,13 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  Avatar, Button, Caption1, Field, Input, Link, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Tab, TabList,
+  Avatar, Button,  Caption1, Field, Input, Link, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, Tab, TabList,
   Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, Textarea, makeStyles, tokens,
 } from '@fluentui/react-components';
 import {
-  Add20Regular, ArrowUndo20Regular, Checkmark20Regular, Copy20Regular, Dismiss20Regular, Edit20Regular, MoreHorizontal20Regular, Print20Regular,
+  Add20Regular, ArrowDownload20Regular, ArrowUndo20Regular, Checkmark20Regular, Copy20Regular, Dismiss20Regular, Edit20Regular, MoreHorizontal20Regular,
   Prohibited20Regular, Send20Regular,
 } from '@fluentui/react-icons';
-import { ErrorBar, Loading, PageHeader, Section, StatusBadge } from '../../components/common';
+import { AsyncButton, ErrorBar, Loading, PageHeader, Section, StatusBadge } from '../../components/common';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useAuth } from '../../lib/auth';
 import { useCatalogs } from '../../lib/catalogs';
@@ -15,11 +15,10 @@ import { useRouter } from '../../lib/router';
 import { must, supabase } from '../../lib/supabase';
 import { useAsync } from '../../lib/useAsync';
 import { useNotify } from '../../lib/toast';
-import { fmtDate, fmtDateTime } from '../../lib/format';
+import { friendlyError } from '../../lib/errors';
+import { fmtDate, fmtDateTime, siteAddress } from '../../lib/format';
 import { duplicateQuote, lineTotal, loadQuote, loadSettings, loadSuppliers, marginPct, money, setQuoteStatus, shownStatus } from '../../lib/quotes';
 import type { QuoteStatus, Service } from '../../lib/types';
-import { quoteHtml } from '../../report/quoteHtml';
-import { printReportHtml } from '../../report/generate';
 
 const useStyles = makeStyles({
   grid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: '16px', alignItems: 'start', '@media (max-width: 1200px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
@@ -28,13 +27,13 @@ const useStyles = makeStyles({
   sum: { display: 'flex', justifyContent: 'space-between', gap: '12px', padding: '4px 0', fontVariantNumeric: 'tabular-nums' },
   num: { textAlign: 'right', justifyContent: 'flex-end', fontVariantNumeric: 'tabular-nums' },
   log: { display: 'flex', gap: '10px', alignItems: 'center', padding: '6px 0' },
-  frame: { width: '100%', height: '1150px', border: 0, borderRadius: tokens.borderRadiusLarge, boxShadow: tokens.shadow4, backgroundColor: '#e8e8e8' },
+  frame: { width: '100%', height: 'calc(100dvh - 230px)', minHeight: '600px', border: 0, borderRadius: tokens.borderRadiusLarge, boxShadow: tokens.shadow4, backgroundColor: '#e8e8e8' },
 });
 
 type LinkedService = Pick<Service, 'id' | 'code' | 'site_id' | 'execution_date' | 'status'> & { reports: { number: string; version: number }[] };
 
 const ACTIONS: Record<QuoteStatus, { title: string; body: string; label: string; danger?: boolean; note?: string }> = {
-  Enviada: { title: '¿Marcar como enviada?', body: 'La cotización queda cerrada a cambios. La app no envía el correo: usa «Imprimir / PDF» y envíala al cliente.', label: 'Marcar enviada' },
+  Enviada: { title: '¿Marcar como enviada?', body: 'La cotización queda cerrada a cambios. La app no envía el correo: descarga el PDF y envíalo al cliente.', label: 'Marcar enviada' },
   Aprobada: { title: 'Registrar aprobación', body: 'Podrás crear los servicios a partir de esta cotización.', label: 'Aprobar' },
   Rechazada: { title: 'Registrar rechazo', body: '', label: 'Rechazar', note: 'Motivo (opcional)' },
   Borrador: { title: '¿Volver a borrador?', body: 'Podrás editarla de nuevo. Si ya se había enviado, saldrá como una revisión nueva con el mismo número.', label: 'Volver a borrador' },
@@ -60,9 +59,40 @@ export function CotizacionDetalle({ id }: { id: string }) {
     return { ...q, settings, suppliers, services, log };
   }, [id]);
 
-  const site = data?.quote.site_id ? cat.siteLabel(data.quote.site_id) : '';
-  const author = data ? cat.userName(data.quote.created_by) : '';
-  const html = useMemo(() => (data ? quoteHtml(data.quote, data.items, data.settings, site, author) : ''), [data, site, author]);
+  const siteRow = cat.allSites.find((x) => x.id === data?.quote.site_id);
+  const site = siteRow ? cat.siteLabel(siteRow.id) : '';
+  const user = cat.users.find((u) => u.id === data?.quote.created_by);
+  // La librería de PDF y las letras se descargan solo al ver o descargar el documento
+  const makePdf = useCallback(async () => {
+    const { renderQuotePdf, quoteFileName } = await import('../../report/quotePdf');
+    const blob = await renderQuotePdf({
+      quote: data!.quote, items: data!.items, settings: data!.settings, site, siteAddress: siteAddress(siteRow),
+      author: { name: user?.full_name ?? '', cargo: user?.cargo ?? null },
+    });
+    return { blob, name: quoteFileName(data!.quote) };
+  }, [data, site, siteRow, user]);
+  const [pdf, setPdf] = useState<{ url?: string; error?: string }>({});
+  const ready = !!data && !cat.loading;
+  useEffect(() => {
+    if (tab !== 'documento' || !ready) return;
+    let url = '';
+    let live = true;
+    setPdf({});
+    makePdf().then(({ blob }) => {
+      if (!live) return;
+      url = URL.createObjectURL(blob);
+      setPdf({ url });
+    }).catch((e) => live && setPdf({ error: friendlyError(e) }));
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [tab, ready, makePdf]);
+  const download = async () => {
+    const { blob, name } = await makePdf();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  };
 
   if (!data) return error ? <ErrorBar error={error} /> : <Loading />;
   const { quote: q, items, services } = data;
@@ -92,7 +122,7 @@ export function CotizacionDetalle({ id }: { id: string }) {
         badges={<><StatusBadge status={shownStatus(q)} />{q.revision > 1 && <Caption1>Revisión {q.revision}</Caption1>}</>}
         actions={
           <>
-            <Button icon={<Print20Regular />} disabled={!items.length} onClick={() => { try { printReportHtml(html); } catch (e: any) { notify('No se pudo imprimir', 'error', e.message); } }}>Imprimir / PDF</Button>
+<AsyncButton icon={<ArrowDownload20Regular />} disabled={!items.length || !ready} onClick={download}>Descargar PDF</AsyncButton>
             {manage && q.status === 'Borrador' && <Button icon={<Edit20Regular />} onClick={() => navigate(`/cotizaciones/${id}/editar`)}>Editar</Button>}
             {manage && q.status === 'Borrador' && <Button appearance="primary" icon={<Send20Regular />} onClick={() => ask('Enviada')}>Marcar enviada</Button>}
             {manage && q.status === 'Enviada' && <Button icon={<Dismiss20Regular />} onClick={() => ask('Rechazada')}>Rechazada</Button>}
@@ -194,7 +224,10 @@ export function CotizacionDetalle({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {tab === 'documento' && <iframe className={s.frame} title="Documento para el cliente" sandbox="" srcDoc={html} />}
+      {tab === 'documento' && <ErrorBar error={pdf.error} />}
+      {tab === 'documento' && !pdf.error && (pdf.url
+        ? <iframe className={s.frame} title="Documento para el cliente" src={`${pdf.url}#view=FitH`} />
+        : <Loading label="Generando el documento…" />)}
       {tab === 'historial' && (
         <Section>
           {data.log.map((a) => (
