@@ -81,7 +81,7 @@ export function Historial() {
     const t = cat.reportTemplates.find((x) => x.id === id);
     return t ? `${t.code} · ${t.name}` : '—';
   };
-  const formats = (r: Report) => [r.docx_path && 'DOCX', r.pdf_path && 'PDF'].filter(Boolean).join(' · ');
+  const formats = (r: Report) => [r.docx_path && 'DOCX', r.pdf_path && 'PDF'].filter(Boolean).join(' · ') || 'sin archivo';
 
   const act = async (r: Report, kind: 'docx' | 'pdf', mode: 'open' | 'save') => {
     try {
@@ -223,6 +223,9 @@ export function Historial() {
             </div>
             <Divider />
             <Text weight="semibold" block style={{ marginTop: 12 }}>Archivos</Text>
+            {!open.docx_path && !open.pdf_path && (
+              <Caption1 block>Solo se guarda el archivo de la última versión. Para obtener este informe, vuelve a generarlo desde el servicio.</Caption1>
+            )}
             {(['docx', 'pdf'] as const).filter((k) => (k === 'docx' ? open.docx_path : open.pdf_path)).map((k) => (
               <div key={k} className={s.file}>
                 {k === 'docx' ? <DocumentText24Regular /> : <DocumentPdf24Regular />}

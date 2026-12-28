@@ -38,11 +38,27 @@ export async function generateReport(serviceId: string, templateId: string, issu
     must(await supabase.from('reports').update(patch).eq('id', report.id));
     await supabase.from('services').update({ status: 'Informe generado' }).eq('id', serviceId);
     await logActivity(serviceId, `generó Word ${report.number}`);
+    await pruneOldFiles(serviceId);
     return { report: { ...report, ...patch } as Report, docx };
   } catch (e) {
     // Sin archivos el registro no sirve: lo borramos (la política lo permite si no tiene rutas)
     await supabase.from('reports').delete().eq('id', report.id);
     throw e;
+  }
+}
+
+/**
+ * Solo se guarda el Word de la última versión (cada uno lleva las fotos dentro y ocupa varios MB): las anteriores
+ * quedan en el historial «sin archivos». Si falla no se avisa: el informe nuevo ya quedó guardado.
+ */
+async function pruneOldFiles(serviceId: string) {
+  try {
+    const { data, error } = await supabase.rpc('prune_report_files', { p_service: serviceId });
+    if (error) throw error;
+    const paths = (data ?? []) as string[];
+    if (paths.length) await supabase.storage.from('reports').remove(paths);
+  } catch (e) {
+    console.warn('No se pudieron borrar las versiones anteriores del informe', e);
   }
 }
 
