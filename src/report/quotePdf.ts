@@ -13,7 +13,6 @@ import bold from '../assets/fonts/Arimo_700Bold.ttf?url';
  */
 export interface QuoteDoc {
   quote: Quote; items: QuoteItem[]; settings: QuoteSettings; site: string; siteAddress: string;
-  author: { name: string; cargo: string | null };
 }
 
 type Weight = 'normal' | 'bold';
@@ -25,7 +24,7 @@ const BOX = 14;
 const M = 16.5;
 const R = W - M;
 const FRAME_END = 282;
-const LIMIT = 279; // el contenido termina aquí
+const LIMIT = 280; // el contenido termina aquí
 const num = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 let fonts: Promise<string[]> | null = null;
@@ -43,7 +42,7 @@ function loadFonts() {
   return fonts;
 }
 
-export async function renderQuotePdf({ quote: q, items, settings: st, site, siteAddress, author }: QuoteDoc): Promise<Blob> {
+export async function renderQuotePdf({ quote: q, items, settings: st, site, siteAddress }: QuoteDoc): Promise<Blob> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   (await loadFonts()).forEach((data, i) => {
     const style = (['normal', 'bold'] as const)[i];
@@ -166,28 +165,37 @@ export async function renderQuotePdf({ quote: q, items, settings: st, site, site
   let y = firstHeader();
   let top = y;
   y = tableHead(y);
-  const closeTable = () => box(BOX, top, W - BOX * 2, y - top);
+  /** El recuadro de ítems llega hasta `end` aunque haya pocos: la hoja queda siempre completa */
+  const closeTable = (end: number) => box(BOX, top, W - BOX * 2, end - top);
   const continues = () => {
     font(7.5);
     doc.text('Continúa en la página siguiente', R, FRAME_END - 1.6, { align: 'right' });
   };
   const newTable = () => {
-    closeTable();
+    closeTable(END);
     continues();
     doc.addPage();
     top = nextHeader();
     y = tableHead(top);
   };
-  const END = LIMIT - 1;
+  const END = LIMIT - 2.5; // deja sitio a «Continúa en la página siguiente»
   const words = wrap(`SON: ${amountWords(q.subtotal, q.currency)}`, 98, SIZE, 'bold');
-  const TOTAL = Math.max(10, words.length * STEP + 5);
+  const TOTAL = Math.max(8.9, words.length * STEP + 3.5);
+  // Condiciones al pie, bajo el total; si son muy largas van en hojas aparte
+  const colon = 47;
+  const terms = ([['Plazo de ejecución', q.delivery_time], ['Garantía', q.warranty], ['Observaciones', q.notes],
+    ['Cuentas bancarias', st.bank_accounts]] as const).filter(([, v]) => v)
+    .flatMap(([k, v]) => wrap(v!, R - colon - 2.5).map((t, i) => ({ k: i ? '' : k, t })));
+  const termsH = terms.length ? terms.length * STEP + terms.filter((t) => t.k).length * 1.2 + 3.2 : 0;
+  const longTerms = termsH > 120;
+  const CLOSE = TOTAL + (longTerms ? 2.5 : termsH);
   const FULL = END - 28 - HEAD; // alto para ítems en una hoja de continuación
   const queue = [...rows];
   while (queue.length) {
     const r = queue.shift()!;
     const h = rowH(r);
-    // El último ítem acompaña al total
-    const need = !queue.length && h + TOTAL <= FULL ? h + TOTAL : h;
+    // El último ítem acompaña al total y a las condiciones
+    const need = !queue.length && h + CLOSE <= FULL ? h + CLOSE : h;
     if (y + need > END && y > top + HEAD && h <= FULL) { newTable(); queue.unshift(r); continue; }
     if (y + h > END) {
       // Ítem más largo que lo que queda de hoja: se parte por líneas
@@ -203,8 +211,9 @@ export async function renderQuotePdf({ quote: q, items, settings: st, site, site
     drawRow(r, y);
     y += h;
   }
-  if (y + TOTAL > END) newTable();
-  closeTable();
+  if (y + CLOSE > LIMIT) newTable();
+  y = LIMIT - CLOSE;
+  closeTable(y);
 
   /* ── Total sin IGV ── */
   y += 1.5;
@@ -219,21 +228,15 @@ export async function renderQuotePdf({ quote: q, items, settings: st, site, site
   y += TOTAL;
 
   /* ── Condiciones: «etiqueta : valor» en un recuadro ── */
-  const colon = 47;
-  const terms = ([['Plazo de ejecución', q.delivery_time], ['Garantía', q.warranty], ['Observaciones', q.notes],
-    ['Cuentas bancarias', st.bank_accounts]] as const).filter(([, v]) => v)
-    .flatMap(([k, v]) => wrap(v!, R - colon - 2.5).map((t, i) => ({ k: i ? '' : k, t })));
-  const SIGN = 30;
-  const termsH = terms.length ? terms.length * STEP + terms.filter((t) => t.k).length * 1.2 + 3.5 : 0;
   const nextPage = () => { continues(); doc.addPage(); y = nextHeader(); };
-  // Si no caben con las firmas, pasan juntas a otra hoja; si son muy largas, siguen en varias
-  if (y + termsH + SIGN > LIMIT && 28 + termsH + SIGN <= LIMIT) nextPage();
   if (terms.length) {
+    if (longTerms) nextPage();
+    else y = LIMIT - termsH + 1.5;
     let start = y;
     y += 4.6;
     terms.forEach((t, i) => {
       if (t.k && i) y += 1.2;
-      if (y + 3.5 > LIMIT) {
+      if (longTerms && y + 3.5 > LIMIT) {
         box(BOX, start, W - BOX * 2, y - STEP + 2.2 - start);
         nextPage();
         start = y;
@@ -252,19 +255,6 @@ export async function renderQuotePdf({ quote: q, items, settings: st, site, site
     y += -STEP + 2.2;
     box(BOX, start, W - BOX * 2, y - start);
   }
-
-  /* ── Firmas, al pie de la última hoja ── */
-  if (y + SIGN > LIMIT) nextPage();
-  const sign = LIMIT - 9;
-  const signature = (cx: number, name: string, detail: string) => {
-    rule(cx - 34, cx + 34, sign);
-    font(SIZE, 'bold');
-    doc.text(name, cx, sign + 4, { align: 'center' });
-    font(7.8);
-    doc.text(detail, cx, sign + 7.8, { align: 'center' });
-  };
-  signature(59, author.name || st.company_name, [author.cargo, st.company_name].filter(Boolean).join(' - '));
-  signature(151, 'Aceptación del cliente', 'Nombre, firma, sello y fecha');
 
   /* ── Marco y pie de todas las hojas ── */
   const pages = doc.getNumberOfPages();

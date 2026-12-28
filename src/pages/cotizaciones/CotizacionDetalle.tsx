@@ -61,16 +61,14 @@ export function CotizacionDetalle({ id }: { id: string }) {
 
   const siteRow = cat.allSites.find((x) => x.id === data?.quote.site_id);
   const site = siteRow ? cat.siteLabel(siteRow.id) : '';
-  const user = cat.users.find((u) => u.id === data?.quote.created_by);
   // La librería de PDF y las letras se descargan solo al ver o descargar el documento
   const makePdf = useCallback(async () => {
     const { renderQuotePdf, quoteFileName } = await import('../../report/quotePdf');
     const blob = await renderQuotePdf({
       quote: data!.quote, items: data!.items, settings: data!.settings, site, siteAddress: siteAddress(siteRow),
-      author: { name: user?.full_name ?? '', cargo: user?.cargo ?? null },
     });
     return { blob, name: quoteFileName(data!.quote) };
-  }, [data, site, siteRow, user]);
+  }, [data, site, siteRow]);
   const [pdf, setPdf] = useState<{ url?: string; error?: string }>({});
   const ready = !!data && !cat.loading;
   useEffect(() => {
