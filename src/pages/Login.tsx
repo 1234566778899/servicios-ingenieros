@@ -12,9 +12,10 @@ import { supabase } from '../lib/supabase';
 import { friendlyError } from '../lib/errors';
 
 const REMEMBER_KEY = 'nordico.rememberedDni';
-// Cuenta de demostración (solo se muestra si está configurada en .env)
-const DEMO_DNI = import.meta.env.VITE_DEMO_DNI as string | undefined;
-const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD as string | undefined;
+// Usuarios ficticios de la base de desarrollo (contraseña = DNI). En la compilación de producción la lista queda vacía.
+const DEMO_USERS = import.meta.env.VITE_APP_ENV === 'desarrollo'
+  ? [{ dni: '00000001', label: 'Administrador' }, { dni: '00000002', label: 'Coordinador' }, { dni: '00000003', label: 'Técnico' }]
+  : [];
 
 const useStyles = makeStyles({
   root: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', height: '100dvh', overflowY: 'auto', '@media (max-width: 800px)': { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'auto 1fr' } },
@@ -27,7 +28,7 @@ const useStyles = makeStyles({
   card: { width: '100%', maxWidth: '400px', boxSizing: 'border-box', padding: '28px', display: 'flex', flexDirection: 'column', gap: '16px', '@media (max-width: 600px)': { padding: '20px' } },
   row: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
   demo: { width: '100%', maxWidth: '400px', boxSizing: 'border-box', marginTop: '12px' },
-  demoRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' },
+  demoRow: { display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '8px 0' },
 });
 
 const onlyDigits = (v: string) => v.replace(/\D/g, '').slice(0, 8);
@@ -84,6 +85,19 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
+  const enterDemo = async (demoDni: string) => {
+    setError(null);
+    setInfo(null);
+    setBusy(true);
+    try {
+      await signIn(demoDni, demoDni);
+    } catch (err: any) {
+      setError(friendlyError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -121,19 +135,15 @@ export function Login() {
 
   return (
     <AuthLayout
-      after={DEMO_DNI && DEMO_PASSWORD && (
+      after={DEMO_USERS.length > 0 && (
         <MessageBar intent="info" layout="multiline" className={s.demo} icon={<PersonKey20Regular />}>
           <MessageBarBody>
-            <MessageBarTitle>Credenciales de prueba</MessageBarTitle>
+            <MessageBarTitle>Sitio de prueba</MessageBarTitle>
+            Datos ficticios. Ingresa con un clic como:
             <div className={s.demoRow}>
-              <span>
-                DNI: <b>{DEMO_DNI}</b>
-                <br />
-                Contraseña: <b>{DEMO_PASSWORD}</b>
-              </span>
-              <Button size="small" onClick={() => { setDni(DEMO_DNI); setPassword(DEMO_PASSWORD); setError(null); }}>
-                Usar credenciales
-              </Button>
+              {DEMO_USERS.map((u) => (
+                <Button key={u.dni} size="small" disabled={busy || !conn.online} onClick={() => enterDemo(u.dni)}>{u.label}</Button>
+              ))}
             </div>
           </MessageBarBody>
         </MessageBar>
